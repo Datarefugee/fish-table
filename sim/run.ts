@@ -76,7 +76,7 @@ function total(rs: Result[]): Result {
 
 /**
  * Return per shot fired, from the rolls that really happened, each valued at its
- * capture chance x multiplier. Same mean as counting payouts, without the noise of rare 100x wins.
+ * capture chance x multiplier. Same mean as counting payouts, without the noise of rare 75x wins.
  */
 const returns = (r: Result, chance: readonly number[]) => r.rolls.map((n, i) => (n * chance[i] * SPECIES[i].multiplier) / r.shots);
 const rtpOf = (r: Result, chance: readonly number[]) => sum(returns(r, chance));
