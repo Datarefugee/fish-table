@@ -69,6 +69,7 @@ Everything is made in the browser by code; there are no audio files. `AUDIO.md` 
 
 - `src/sound.ts`: the player's own catches, by size of prize (above). Catches within 2 seconds of each other are a streak, and each one plays the next note up. Bots make no sound.
 - `src/music.ts`: a quiet 48 second loop, rendered once in the background.
+- Sound pauses while the page is out of view and comes back with it. If a phone leaves it silent, the next tap starts it afresh.
 - The two buttons at the top switch effects and music. The choice stays in the browser.
 
 ### Live hit rate

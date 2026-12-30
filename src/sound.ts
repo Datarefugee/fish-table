@@ -7,6 +7,7 @@ export type Channel = 'effects' | 'music';
 const LEVEL: Record<Channel, number> = { effects: 0.5, music: 0.22 };
 const FADE = 0.15; // seconds, for switching a channel
 const MUSIC_FADE = 4;
+const RETURN_TIME = 250; // ms, twice
 
 /** A catch within this many ms of the last one builds the streak. */
 export const STREAK_TIME = 2000;
@@ -91,7 +92,11 @@ export class Sound {
   private readonly gains = {} as Record<Channel, GainNode>;
   private streak = 0;
   private lastCapture = -Infinity;
-  private musicStarted = false;
+  /** The context whose music has been started, and the music itself, which outlives a context. */
+  private playing?: AudioContext;
+  private loop?: Promise<AudioBuffer>;
+  /** Silent since the page came back. The next tap starts over. */
+  private stuck = false;
 
   isOn(channel: Channel): boolean {
     return this.on[channel];
@@ -113,6 +118,31 @@ export class Sound {
   /** Call on every shot; the first one starts everything. */
   wake(): void {
     if (this.ctx || typeof AudioContext === 'undefined') return;
+    this.open();
+    // On a touch screen the press does not count yet, only letting go does. So keep asking.
+    for (const event of ['pointerup', 'touchend', 'click', 'keydown']) {
+      addEventListener(event, () => {
+        // A tap may start a new context, which a page coming back may not.
+        if (this.stuck) this.open();
+        else this.follow();
+      }, { capture: true, passive: true });
+    }
+    document.addEventListener('visibilitychange', () => {
+      this.follow();
+      if (!document.hidden) void this.checkReturn();
+    });
+    // Back from the browser's page cache, which does not always report a change of visibility.
+    addEventListener('pageshow', (e) => {
+      if (!e.persisted) return;
+      this.follow();
+      void this.checkReturn();
+    });
+  }
+
+  /** A fresh context. Replaces one that the phone has left for dead. */
+  private open(): void {
+    this.stuck = false;
+    void this.ctx?.close().catch(() => {});
     const ctx = this.ctx = new AudioContext();
     const limiter = ctx.createDynamicsCompressor();
     limiter.connect(ctx.destination);
@@ -121,18 +151,31 @@ export class Sound {
       gain.gain.value = this.level(channel);
       gain.connect(limiter);
     }
-    // On a touch screen the press does not count yet, only letting go does. So keep asking.
-    const events = ['pointerup', 'touchend', 'click', 'keydown'] as const;
-    const resume = () => {
-      if (!document.hidden && ctx.state !== 'running') void ctx.resume().catch(() => {});
-    };
-    for (const event of events) addEventListener(event, resume, { capture: true, passive: true });
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) void ctx.suspend().catch(() => {});
-      else resume();
+    // A pause can take effect after the player is already back, and a phone call pauses without asking.
+    ctx.addEventListener('statechange', () => {
+      if (ctx === this.ctx) this.follow();
     });
-    resume();
+    this.follow();
     void this.startMusic();
+  }
+
+  /** Plays while the page is in view, and pauses while it is not. */
+  private follow(): void {
+    const { ctx } = this;
+    if (!ctx || ctx.state === 'closed') return;
+    if (document.hidden) {
+      if (ctx.state === 'running') void ctx.suspend().catch(() => {});
+    } else if (ctx.state !== 'running') void ctx.resume().catch(() => {});
+  }
+
+  /** Some phones come back silent, even with a context that says it is running. Its clock tells. */
+  private async checkReturn(): Promise<void> {
+    const { ctx } = this;
+    if (!ctx) return;
+    await new Promise((r) => setTimeout(r, RETURN_TIME));
+    const from = ctx.currentTime;
+    await new Promise((r) => setTimeout(r, RETURN_TIME));
+    if (ctx === this.ctx && !document.hidden) this.stuck = ctx.state !== 'running' || ctx.currentTime === from;
   }
 
   /** The player's own catch. */
@@ -150,12 +193,14 @@ export class Sound {
 
   /** Not rendered at all for players who keep it off. */
   private async startMusic(): Promise<void> {
-    if (this.musicStarted || !this.on.music) return;
-    this.musicStarted = true;
     const ctx = this.ctx!;
+    if (this.playing === ctx || !this.on.music) return;
+    this.playing = ctx;
     try {
+      const buffer = await (this.loop ??= renderMusic());
+      if (ctx !== this.ctx) return;
       const source = ctx.createBufferSource();
-      source.buffer = await renderMusic();
+      source.buffer = buffer;
       source.loop = true;
       const fade = ctx.createGain();
       fade.gain.setValueAtTime(0, ctx.currentTime);
