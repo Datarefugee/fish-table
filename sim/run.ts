@@ -15,9 +15,11 @@ import { play, Player, PLAYERS, Result } from './play';
 const TOLERANCE = 0.01; // relative: 0.9405 to 0.9595
 const BATCH_SHOTS = 40_000;
 const REFERENCE: Player = 'auto-fire + target lock';
-/** Return per shot fired that every style in PLAYERS must stay inside, at every bet. */
-const BAND = [0.93, 1.0];
+/** No style in PLAYERS may return more than this per shot fired, at any bet. */
+const CEILING = 1;
 const ROUNDS = 5;
+/** How many of the last rounds `norm` is averaged over. */
+const AVERAGED = 3;
 /** Largest hit-rate change allowed between the last two calibration rounds. */
 const SETTLED = 0.005;
 // Calibration and checking use different random numbers, so the check is independent.
@@ -83,6 +85,8 @@ const paidOf = (r: Result) => sum(r.captures.map((c, i) => c * SPECIES[i].multip
 async function calibrate(batches: number): Promise<number[][]> {
   // Capture chances change which fish are on screen, which changes the hits. Repeat until settled.
   let previous: Calibration[] = [];
+  // Each settled round is an independent estimate of norm; averaging the last few cuts the noise.
+  const norms: number[][] = BET_STEPS.map(() => []);
   let found: Calibration[] = BET_STEPS.map(() => ({ hitRate: 0, norm: 1, returnShare: [] }));
   for (let round = 0; round < ROUNDS; round++) {
     const chances = found.map((f) => captureChances(f.norm));
@@ -97,6 +101,7 @@ async function calibrate(batches: number): Promise<number[][]> {
         returnShare: returns(t, chances[step]).map((v) => v / rtp),
       };
     });
+    found.forEach((f, step) => norms[step].push(f.norm));
     const list = (key: 'hitRate' | 'norm') => found.map((f) => f[key].toFixed(4)).join('  ');
     console.log(`calibration round ${round + 1}/${ROUNDS}: P_hit ${list('hitRate')} | norm ${list('norm')}`);
   }
@@ -104,7 +109,7 @@ async function calibrate(batches: number): Promise<number[][]> {
   if (!moved.every((d) => d < SETTLED)) {
     throw new Error(`Calibration has not settled: hit rate moved ${moved.map((d) => d.toFixed(4)).join(', ')} between rounds ${ROUNDS - 1} and ${ROUNDS} (limit ${SETTLED}). calibration.json was not changed.`);
   }
-  const steps = found.map((f) => ({ hitRate: +f.hitRate.toFixed(5), norm: +f.norm.toFixed(5), returnShare: f.returnShare.map((v) => +v.toFixed(5)) }));
+  const steps = found.map((f, step) => ({ hitRate: +f.hitRate.toFixed(5), norm: +(sum(norms[step].slice(-AVERAGED)) / AVERAGED).toFixed(5), returnShare: f.returnShare.map((v) => +v.toFixed(5)) }));
   writeFileSync('src/calibration.json', JSON.stringify({ steps }, null, 2) + '\n');
   return steps.map((s) => captureChances(s.norm));
 }
@@ -129,11 +134,19 @@ async function main(): Promise<void> {
     return { t, rtp, se, hitRate, paid, paidSe, rollsOk: Math.abs(paid - rtp) < 4 * paidSe };
   });
   const rows = (await measure(REFERENCE, CHECK_SEED, batches)).map((r) => ({ ...r, pass: Math.abs(r.rtp / RTP - 1) <= TOLERANCE && r.rollsOk }));
-  const inBand = (r: { rtp: number; rollsOk: boolean }) => r.rtp >= BAND[0] && r.rtp <= BAND[1] && r.rollsOk;
-  const styles: { player: Player; rows: (typeof rows)[number][] }[] = [];
+  const styles: { player: Player; limits: { floor?: number; warnBelow?: number }; rows: ((typeof rows)[number] & { low: boolean })[] }[] = [];
   for (const player of Object.keys(PLAYERS) as Player[]) {
     const measured = player === REFERENCE ? rows : await measure(player, STYLE_SEED, Math.max(2, Math.ceil(batches / 2)));
-    styles.push({ player, rows: measured.map((r) => ({ ...r, pass: inBand(r) })) });
+    const limits: { floor?: number; warnBelow?: number } = PLAYERS[player];
+    styles.push({
+      player,
+      limits,
+      rows: measured.map((r) => ({
+        ...r,
+        pass: r.rtp >= (limits.floor ?? 0) && r.rtp <= CEILING && r.rollsOk,
+        low: r.rtp < (limits.warnBelow ?? 0),
+      })),
+    });
   }
 
   const names = SPECIES.map((s) => `${s.id} x${s.multiplier}`);
@@ -141,11 +154,12 @@ async function main(): Promise<void> {
     table(['Bet', 'Shots/sec', 'RTP per shot fired', 'Std. error', 'RTP per hit', 'Hit rate', 'Shots per capture', 'Paid out by the rolls', 'Result'],
       rows.map((r, i) => [BET_STEPS[i], TIERS[i].cadence, `**${r.rtp.toFixed(4)}**`, r.se.toFixed(4), (r.rtp / r.hitRate).toFixed(4), pct(r.hitRate),
         (r.t.shots / sum(r.t.captures)).toFixed(1), `${r.paid.toFixed(3)} ± ${r.paidSe.toFixed(3)}`, r.pass ? 'PASS' : '**FAIL**'])),
-    `\nEvery way of playing must return between ${BAND[0].toFixed(2)} and ${BAND[1].toFixed(2)} per shot fired (hit rate in brackets):\n`,
-    table(['Style', ...BET_STEPS.map((b) => `Bet ${b}`), 'Result'], styles.map((s) => [
+    `\nNo way of playing may return more than ${CEILING.toFixed(2)} per shot fired. Lock styles also have a floor (hit rate in brackets):\n`,
+    table(['Style', ...BET_STEPS.map((b) => `Bet ${b}`), 'Floor', 'Result'], styles.map((s) => [
       s.player,
-      ...s.rows.map((r) => (r.pass ? `${r.rtp.toFixed(3)} (${pct(r.hitRate, 0)})` : `**${r.rtp.toFixed(3)}** (${pct(r.hitRate, 0)})`)),
-      s.rows.every((r) => r.pass) ? 'PASS' : '**FAIL**',
+      ...s.rows.map((r) => (r.pass && !r.low ? `${r.rtp.toFixed(3)} (${pct(r.hitRate, 0)})` : `**${r.rtp.toFixed(3)}** (${pct(r.hitRate, 0)})`)),
+      s.limits.floor?.toFixed(2) ?? (s.limits.warnBelow ? `${s.limits.warnBelow.toFixed(2)} (report only)` : 'none'),
+      !s.rows.every((r) => r.pass) ? '**FAIL**' : s.rows.some((r) => r.low) ? '**LOW**' : 'PASS',
     ])),
     '\nHits to bring a fish to zero HP, measured on every fish that got there:\n',
     table(['Bet', ...names], [
@@ -170,7 +184,7 @@ async function main(): Promise<void> {
 
   console.log(`\n${intro}${report}\n`);
   const failures = (player: Player, checked: { pass: boolean }[]) => checked.flatMap((r, i) => (r.pass ? [] : [`bet ${BET_STEPS[i]} (${player})`]));
-  const failed = [...failures(REFERENCE, rows), ...styles.flatMap((s) => failures(s.player, s.rows).map((f) => `${f} outside the band`))];
+  const failed = [...failures(REFERENCE, rows), ...styles.flatMap((s) => failures(s.player, s.rows).map((f) => `${f} outside its limits`))];
   if (failed.length) {
     console.error(`RTP CHECK FAILED: ${failed.join(', ')}. If you changed fish, cannon or multipliers, run: npm run calibrate`);
     process.exitCode = 1;

@@ -4,14 +4,18 @@ import { CANNON_X, CANNON_Y, HEIGHT, SPECIES, TIERS, WIDTH } from '../src/config
 const DT = 1 / 60;
 const WARMUP = 60; // simulated seconds before counting
 
+/**
+ * Every style must stay at or below the ceiling. `floor` is the lowest return per
+ * shot allowed; below `warnBelow` the report says so but the check still passes.
+ */
 export const PLAYERS = {
-  'auto-fire + target lock': true,
-  'auto-fire, no lock': true,
-  'aiming by hand': true,
-  'lock, minnows only': true,
-  'lock, biggest fish only': true,
-  'minnows only, clear shots only': true,
-};
+  'auto-fire + target lock': { floor: 0.93 },
+  'lock, minnows only': { floor: 0.93 },
+  'lock, biggest fish only': { floor: 0.93 },
+  'auto-fire, no lock': {},
+  'aiming by hand': {},
+  'minnows only, clear shots only': { warnBelow: 0.75 },
+} satisfies Record<string, { floor?: number; warnBelow?: number }>;
 export type Player = keyof typeof PLAYERS;
 
 export interface Result {

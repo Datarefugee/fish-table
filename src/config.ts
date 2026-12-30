@@ -46,11 +46,11 @@ export interface Species {
 
 export const SPECIES: readonly Species[] = [
   { id: 'minnow', weight: 45, hp: 1, multiplier: multipliers.minnow, rtpBias: 1.12, speed: [65, 88], size: [76, 44], hit: [32, 13], sway: 150, swimRate: 2.4, color: 0x9be8ff },
-  { id: 'clownfish', weight: 25, hp: 2, multiplier: multipliers.clownfish, rtpBias: 1.06, speed: [55, 80], size: [108, 84], hit: [44, 25], sway: 140, swimRate: 1.8, color: 0xff9a3c },
-  { id: 'puffer', weight: 15, hp: 4, multiplier: multipliers.puffer, rtpBias: 1.0, speed: [42, 60], size: [128, 120], hit: [48, 44], sway: 110, swimRate: 1.3, color: 0xffe066 },
-  { id: 'turtle', weight: 9, hp: 8, multiplier: multipliers.turtle, rtpBias: 0.95, speed: [42, 55], size: [176, 160], hit: [68, 48], sway: 110, swimRate: 0.6, color: 0x7be08a },
-  { id: 'shark', weight: 5, hp: 18, multiplier: multipliers.shark, rtpBias: 0.80, speed: [60, 88], size: [300, 156], hit: [132, 36], sway: 100, swimRate: 0.9, color: 0xa9c8e8 },
-  { id: 'dragon', weight: 1, hp: 40, multiplier: multipliers.dragon, rtpBias: 0.70, speed: [42, 52], size: [480, 240], hit: [220, 48], sway: 80, swimRate: 0.55, color: 0xffc83d },
+  { id: 'clownfish', weight: 25, hp: 1, multiplier: multipliers.clownfish, rtpBias: 1.06, speed: [55, 80], size: [108, 84], hit: [44, 25], sway: 140, swimRate: 1.8, color: 0xff9a3c },
+  { id: 'puffer', weight: 15, hp: 2, multiplier: multipliers.puffer, rtpBias: 1.0, speed: [42, 60], size: [128, 120], hit: [48, 44], sway: 110, swimRate: 1.3, color: 0xffe066 },
+  { id: 'turtle', weight: 9, hp: 4, multiplier: multipliers.turtle, rtpBias: 0.95, speed: [42, 55], size: [176, 160], hit: [68, 48], sway: 110, swimRate: 0.6, color: 0x7be08a },
+  { id: 'shark', weight: 5, hp: 9, multiplier: multipliers.shark, rtpBias: 0.80, speed: [60, 88], size: [300, 156], hit: [132, 36], sway: 100, swimRate: 0.9, color: 0xa9c8e8 },
+  { id: 'dragon', weight: 1, hp: 20, multiplier: multipliers.dragon, rtpBias: 0.70, speed: [42, 52], size: [480, 240], hit: [220, 48], sway: 80, swimRate: 0.55, color: 0xffc83d },
 ];
 
 const TOTAL_WEIGHT = SPECIES.reduce((sum, s) => sum + s.weight, 0);

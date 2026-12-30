@@ -11,7 +11,7 @@ It needs Node 22+ and an empty Postgres (14+) database:
 
 ## Capture model
 
-Each species has fixed HP: minnow 1, clownfish 2, puffer 4, turtle 8, shark 18, dragon 40. Every shot that lands takes exactly 1 HP, at every bet. The bet only scales the win. Once a fish is at zero HP, each further hit is one capture roll:
+Each species has fixed HP: minnow 1, clownfish 1, puffer 2, turtle 4, shark 9, dragon 20. Every shot that lands takes exactly 1 HP, at every bet. The bet only scales the win. Once a fish is at zero HP, each further hit is one capture roll:
 
     p = RTP × rtpBias × norm / (multiplier − RTP × rtpBias × norm × HP), at most 1
 
@@ -63,75 +63,75 @@ Captures are decided in the browser, and the server believes what it is told. Th
 This section is written by `npm run sim`.
 
 <!-- sim:start -->
-Target 0.95 ±1% (0.9405 to 0.9595). 640,000 shots per bet step.
+Target 0.95 ±1% (0.9405 to 0.9595). 1,280,000 shots per bet step.
 
 | Bet | Shots/sec | RTP per shot fired | Std. error | RTP per hit | Hit rate | Shots per capture | Paid out by the rolls | Result |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 8 | **0.9503** | 0.0026 | 1.0157 | 93.6% | 7.3 | 0.959 ± 0.005 | PASS |
-| 2 | 9 | **0.9454** | 0.0031 | 1.0206 | 92.6% | 7.5 | 0.954 ± 0.005 | PASS |
-| 5 | 10 | **0.9592** | 0.0025 | 1.0000 | 95.9% | 7.6 | 0.958 ± 0.006 | PASS |
-| 10 | 11 | **0.9523** | 0.0031 | 1.0048 | 94.8% | 7.9 | 0.959 ± 0.006 | PASS |
-| 20 | 12 | **0.9546** | 0.0030 | 0.9885 | 96.6% | 8.1 | 0.958 ± 0.006 | PASS |
+| 1 | 8 | **0.9491** | 0.0012 | 1.0122 | 93.8% | 7.5 | 0.951 ± 0.004 | PASS |
+| 2 | 9 | **0.9510** | 0.0011 | 1.0251 | 92.8% | 7.7 | 0.952 ± 0.004 | PASS |
+| 5 | 10 | **0.9506** | 0.0010 | 0.9910 | 95.9% | 7.8 | 0.953 ± 0.004 | PASS |
+| 10 | 11 | **0.9500** | 0.0010 | 0.9999 | 95.0% | 8.0 | 0.956 ± 0.004 | PASS |
+| 20 | 12 | **0.9510** | 0.0010 | 0.9846 | 96.6% | 8.3 | 0.946 ± 0.004 | PASS |
 
-Every way of playing must return between 0.93 and 1.00 per shot fired (hit rate in brackets):
+No way of playing may return more than 1.00 per shot fired. Lock styles also have a floor (hit rate in brackets):
 
-| Style | Bet 1 | Bet 2 | Bet 5 | Bet 10 | Bet 20 | Result |
-| --- | --- | --- | --- | --- | --- | --- |
-| auto-fire + target lock | 0.950 (94%) | 0.945 (93%) | 0.959 (96%) | 0.952 (95%) | 0.955 (97%) | PASS |
-| auto-fire, no lock | **0.790** (83%) | **0.791** (82%) | **0.862** (90%) | **0.859** (89%) | **0.895** (93%) | **FAIL** |
-| aiming by hand | **0.896** (93%) | **0.904** (92%) | **0.928** (96%) | 0.931 (95%) | 0.939 (96%) | **FAIL** |
-| lock, minnows only | **0.913** (93%) | **0.917** (92%) | **0.925** (96%) | **0.925** (95%) | **0.925** (98%) | **FAIL** |
-| lock, biggest fish only | 0.982 (97%) | 0.998 (96%) | 0.983 (98%) | 0.980 (97%) | 0.968 (97%) | PASS |
-| minnows only, clear shots only | **0.763** (80%) | **0.743** (79%) | **0.793** (92%) | **0.787** (92%) | **0.804** (97%) | **FAIL** |
+| Style | Bet 1 | Bet 2 | Bet 5 | Bet 10 | Bet 20 | Floor | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| auto-fire + target lock | 0.949 (94%) | 0.951 (93%) | 0.951 (96%) | 0.950 (95%) | 0.951 (97%) | 0.93 | PASS |
+| lock, minnows only | **0.927** (93%) | **0.929** (92%) | 0.935 (96%) | 0.936 (95%) | 0.941 (98%) | 0.93 | **FAIL** |
+| lock, biggest fish only | 0.972 (97%) | 0.978 (96%) | 0.959 (98%) | 0.960 (97%) | 0.951 (97%) | 0.93 | PASS |
+| auto-fire, no lock | 0.810 (83%) | 0.809 (82%) | 0.874 (90%) | 0.869 (89%) | 0.906 (93%) | none | PASS |
+| aiming by hand | 0.909 (93%) | 0.918 (92%) | 0.939 (96%) | 0.944 (95%) | 0.943 (97%) | none | PASS |
+| minnows only, clear shots only | 0.784 (81%) | 0.768 (80%) | 0.836 (92%) | 0.838 (91%) | 0.864 (97%) | 0.75 (report only) | PASS |
 
 Hits to bring a fish to zero HP, measured on every fish that got there:
 
 | Bet | minnow x3 | clownfish x5 | puffer x10 | turtle x20 | shark x50 | dragon x150 |
 | --- | --- | --- | --- | --- | --- | --- |
-| HP | 1 | 2 | 4 | 8 | 18 | 40 |
-| 1 | 1.00 | 2.00 | 4.00 | 8.00 | 18.00 | 40.00 |
-| 2 | 1.00 | 2.00 | 4.00 | 8.00 | 18.00 | 40.00 |
-| 5 | 1.00 | 2.00 | 4.00 | 8.00 | 18.00 | 40.00 |
-| 10 | 1.00 | 2.00 | 4.00 | 8.00 | 18.00 | 40.00 |
-| 20 | 1.00 | 2.00 | 4.00 | 8.00 | 18.00 | 40.00 |
+| HP | 1 | 1 | 2 | 4 | 9 | 20 |
+| 1 | 1.00 | 1.00 | 2.00 | 4.00 | 9.00 | 20.00 |
+| 2 | 1.00 | 1.00 | 2.00 | 4.00 | 9.00 | 20.00 |
+| 5 | 1.00 | 1.00 | 2.00 | 4.00 | 9.00 | 20.00 |
+| 10 | 1.00 | 1.00 | 2.00 | 4.00 | 9.00 | 20.00 |
+| 20 | 1.00 | 1.00 | 2.00 | 4.00 | 9.00 | 20.00 |
 
 Capture chance per roll, once at zero HP:
 
 | Bet | minnow x3 | clownfish x5 | puffer x10 | turtle x20 | shark x50 | dragon x150 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 99.15% | 65.06% | 28.58% | 12.84% | 3.46% | 0.83% |
-| 2 | 96.62% | 63.14% | 27.80% | 12.51% | 3.39% | 0.81% |
-| 5 | 86.66% | 55.77% | 24.74% | 11.20% | 3.10% | 0.76% |
-| 10 | 85.27% | 54.76% | 24.32% | 11.02% | 3.06% | 0.75% |
-| 20 | 79.52% | 50.62% | 22.58% | 10.26% | 2.88% | 0.71% |
+| 1 | 81.56% | 34.25% | 15.85% | 7.41% | 2.33% | 0.63% |
+| 2 | 81.20% | 34.13% | 15.80% | 7.39% | 2.32% | 0.63% |
+| 5 | 74.64% | 32.05% | 14.85% | 6.95% | 2.19% | 0.60% |
+| 10 | 74.60% | 32.03% | 14.84% | 6.95% | 2.19% | 0.60% |
+| 20 | 71.55% | 31.03% | 14.39% | 6.74% | 2.13% | 0.58% |
 
 Average hits to capture a fish fought to the end (HP + 1 / chance):
 
 | Bet | minnow x3 | clownfish x5 | puffer x10 | turtle x20 | shark x50 | dragon x150 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 2.0 | 3.5 | 7.5 | 15.8 | 46.9 | 160.7 |
-| 2 | 2.0 | 3.6 | 7.6 | 16.0 | 47.5 | 162.8 |
-| 5 | 2.2 | 3.8 | 8.0 | 16.9 | 50.3 | 172.3 |
-| 10 | 2.2 | 3.8 | 8.1 | 17.1 | 50.7 | 173.8 |
-| 20 | 2.3 | 4.0 | 8.4 | 17.7 | 52.7 | 180.6 |
+| 1 | 2.2 | 3.9 | 8.3 | 17.5 | 51.9 | 178.1 |
+| 2 | 2.2 | 3.9 | 8.3 | 17.5 | 52.1 | 178.5 |
+| 5 | 2.3 | 4.1 | 8.7 | 18.4 | 54.6 | 187.2 |
+| 10 | 2.3 | 4.1 | 8.7 | 18.4 | 54.6 | 187.2 |
+| 20 | 2.4 | 4.2 | 9.0 | 18.8 | 55.9 | 191.8 |
 
 Shots spent per capture, counting misses and fish that got away:
 
 | Bet | minnow x3 | clownfish x5 | puffer x10 | turtle x20 | shark x50 | dragon x150 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 2.2 | 4.0 | 8.8 | 20.0 | 96.3 | 436.6 |
-| 2 | 2.3 | 4.0 | 8.9 | 19.7 | 90.4 | 386.2 |
-| 5 | 2.3 | 4.1 | 8.9 | 19.9 | 81.9 | 359.4 |
-| 10 | 2.3 | 4.2 | 9.0 | 19.8 | 79.5 | 289.8 |
-| 20 | 2.4 | 4.2 | 9.2 | 19.7 | 72.2 | 281.6 |
+| 1 | 2.5 | 4.3 | 9.4 | 20.9 | 79.5 | 296.3 |
+| 2 | 2.5 | 4.4 | 9.4 | 20.6 | 74.8 | 289.8 |
+| 5 | 2.5 | 4.4 | 9.5 | 20.5 | 73.3 | 263.2 |
+| 10 | 2.5 | 4.4 | 9.5 | 20.3 | 70.2 | 240.8 |
+| 20 | 2.5 | 4.5 | 9.6 | 20.4 | 69.7 | 247.4 |
 
 Escape rate: of the fish that took at least one hit, how many left the screen uncaptured:
 
 | Bet | minnow x3 | clownfish x5 | puffer x10 | turtle x20 | shark x50 | dragon x150 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 5.7% | 11.9% | 20.7% | 34.9% | 78.0% | 89.6% |
-| 2 | 5.0% | 9.7% | 17.1% | 29.7% | 73.9% | 86.3% |
-| 5 | 4.6% | 8.8% | 14.7% | 26.1% | 68.0% | 83.7% |
-| 10 | 3.6% | 7.0% | 12.1% | 21.1% | 63.3% | 77.1% |
-| 20 | 3.3% | 5.9% | 10.6% | 17.4% | 55.3% | 74.6% |
+| 1 | 7.0% | 13.0% | 22.5% | 37.5% | 75.2% | 85.7% |
+| 2 | 5.8% | 11.0% | 18.5% | 31.6% | 69.9% | 83.1% |
+| 5 | 5.4% | 9.7% | 16.2% | 27.9% | 66.4% | 78.8% |
+| 10 | 4.4% | 7.8% | 12.9% | 23.3% | 61.0% | 74.6% |
+| 20 | 3.7% | 6.3% | 11.0% | 19.1% | 56.3% | 71.4% |
 <!-- sim:end -->
