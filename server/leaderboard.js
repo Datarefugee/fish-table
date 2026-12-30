@@ -1,6 +1,6 @@
 // Daily and weekly leaderboards, worked out from the stored shots. The game sends no scores.
 import { createHash } from 'node:crypto';
-import { BET_STEPS, MULTIPLIERS, RTP, VARIANCE } from './rules.js';
+import { BET_STEPS, HP, MULTIPLIERS, RTP, VARIANCE } from './rules.js';
 
 /** A day's score is the most points caught in this many shots in a row. */
 export const RUN = 50;
@@ -26,6 +26,14 @@ const BOTS = 8; // with that routine, 3 or 4 of them on any day
 const TOO_LUCKY = 5;
 /** Shorter days are judged as if they had this many shots. Otherwise two good catches early on would look like too much. */
 const FEW_SHOTS = 60;
+/**
+ * The day's first catch of the biggest prize is left out of that test, so that the best day the game has
+ * always counts. It must have taken the hits that the rules ask for. Any more that day are tested.
+ */
+const BIGGEST = 'kraken';
+const BIGGEST_HITS = HP[BIGGEST] + 1;
+/** The hits may have begun this long before midnight, in ms. */
+const LONGEST_FIGHT = 10 * 60 * 1000;
 
 /** Names starting like this are used to check the live site. */
 const TEST_PLAYERS = 'claude_test';
@@ -64,22 +72,26 @@ async function playersOn(db, day, now) {
   const perStep = BET_STEPS.map((bet, i) => `count(*) FILTER (WHERE bet = ${Number(bet)}) AS n${i}`).join(', ');
   const { rows } = await db.query(
     `WITH points AS (
-       SELECT id, player_id, bet,
+       SELECT id, player_id, bet, captured AND species = $4 AS biggest,
               CASE WHEN captured THEN ($3::jsonb ->> species)::int ELSE 0 END AS points
        FROM shots WHERE created_at >= $1 AND created_at < $2
      ), runs AS (
        SELECT *, sum(points) OVER (PARTITION BY player_id ORDER BY id ROWS ${RUN - 1} PRECEDING) AS run FROM points
      )
      SELECT r.player_id AS id, p.username AS name, max(run)::int AS score,
-            sum(points)::int AS points, count(*)::int AS shots, p.is_admin, ${perStep}
+            sum(points)::int AS points, count(*)::int AS shots, p.is_admin,
+            CASE WHEN bool_or(biggest) THEN (SELECT count(*) FROM shots h
+              WHERE h.player_id = r.player_id AND h.species = $4 AND h.created_at >= $5 AND h.created_at < $2) ELSE 0 END::int AS "biggestHits",
+            ${perStep}
      FROM runs r JOIN players p ON p.id = r.player_id
      GROUP BY r.player_id, p.username, p.is_admin HAVING max(run) > 0`,
-    [new Date(day), new Date(Math.min(now + 1, day + DAY)), JSON.stringify(MULTIPLIERS)],
+    [new Date(day), new Date(Math.min(now + 1, day + DAY)), JSON.stringify(MULTIPLIERS), BIGGEST, new Date(day - LONGEST_FIGHT)],
   );
-  return rows.filter((r) => !offBoards({ username: r.name, is_admin: r.is_admin })).map(({ id, name, score, points, shots, ...n }) => {
+  return rows.filter((r) => !offBoards({ username: r.name, is_admin: r.is_admin })).map(({ id, name, score, points, shots, biggestHits, ...n }) => {
     // Points are the multiplier whatever the bet, so every shot weighs the same.
     const variance = VARIANCE.reduce((sum, v, i) => sum + v * Number(n[`n${i}`]), 0) / shots;
-    const held = points - RTP * shots > TOO_LUCKY * Math.sqrt(variance * Math.max(shots, FEW_SHOTS));
+    const tested = points - (biggestHits >= BIGGEST_HITS ? MULTIPLIERS[BIGGEST] : 0);
+    const held = tested - RTP * shots > TOO_LUCKY * Math.sqrt(variance * Math.max(shots, FEW_SHOTS));
     return { id, name, day: dateOf(day), score, held };
   });
 }

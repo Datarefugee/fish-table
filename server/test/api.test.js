@@ -739,6 +739,27 @@ test('leaderboard: a day that is too lucky is held back, a lucky one is not', as
   assert.equal(boardsFor(await leaderboards(pool, now + DAY), cheat.id).weekly.you.score, 3);
 });
 
+test('leaderboard: a Kraken day counts, made-up Krakens do not', async () => {
+  const now = emptyWeek() + 60_000;
+  const fight = (p, at, hits) => pool.query(
+    "INSERT INTO shots (player_id, session_id, bet, species, hit, captured, win, created_at) SELECT $1, 1, 1, 'kraken', true, false, 0, $2 FROM generate_series(1, $3)", [p.id, new Date(at), hits]);
+  const [first, late, claimed, many] = [await newPlayer(), await newPlayer(), await newPlayer(), await newPlayer()];
+  // The quickest catch there can be, after a good start.
+  await store(first, now, ['shark', 'turtle']);
+  await fight(first, now, HP.kraken);
+  await store(first, now, ['kraken']);
+  // A fight that began before midnight.
+  await fight(late, now - 2 * 60_000, HP.kraken);
+  await store(late, now, ['kraken']);
+  // Caught without the hits, and one after another.
+  await store(claimed, now, ['kraken']);
+  await fight(many, now, HP.kraken);
+  await store(many, now, Array(4).fill('kraken'));
+  const boards = await leaderboards(pool, now);
+  const day = (p) => { const { you, held } = boardsFor(boards, p.id).daily; return [you?.score ?? null, held]; };
+  assert.deepEqual([first, late, claimed, many].map(day), [[200, false], [200, false], [null, true], [null, true]]);
+});
+
 test('leaderboard over the API: counts stored shots, ignores claims, shows no ids', async () => {
   const to = await listen({ shot: NONE, login: NONE }); // a server of its own, as boards are kept for a few seconds
   const p = await newPlayer();
