@@ -8,7 +8,7 @@ import { ipKey, rateLimit } from './rate-limit.js';
 import { sessionReport } from './report.js';
 import { BET_STEPS, CHANCES, DAILY, MULTIPLIERS } from './rules.js';
 
-export const STARTING_COINS = 1000;
+export const STARTING_COINS = 500;
 export const LIMITS = {
   shot: { limit: 40, windowMs: 1000 }, // per player
   login: { limit: 5, windowMs: 60_000 }, // per IP, sign-ups and log-ins together

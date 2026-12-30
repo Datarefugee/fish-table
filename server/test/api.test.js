@@ -75,16 +75,16 @@ const shoot = (p, bet, key = randomUUID(), outcome = MISS) => post('/api/shot', 
 const balance = async (p) => (await call('GET', '/api/me', undefined, { token: p.token })).body.balance;
 const count = async (table, id) => (await pool.query(`SELECT count(*) AS n FROM ${table} WHERE player_id = $1`, [id])).rows[0].n;
 
-test('signup gives 1000 coins once; login, me and logout work', async () => {
+test('signup gives 500 coins once; login, me and logout work', async () => {
   const username = newName();
   const made = await post('/api/signup', { username, password: PASSWORD });
-  assert.deepEqual([made.status, made.body.balance, made.body.username], [201, 1000, username]);
+  assert.deepEqual([made.status, made.body.balance, made.body.username], [201, 500, username]);
   const { rows } = await pool.query('SELECT l.delta, l.kind, l.note FROM ledger l JOIN players p ON p.id = l.player_id WHERE username = $1', [username]);
-  assert.deepEqual(rows, [{ delta: 1000, kind: 'adjust', note: 'starting coins' }]);
+  assert.deepEqual(rows, [{ delta: 500, kind: 'adjust', note: 'starting coins' }]);
 
   assert.equal((await post('/api/signup', { username: username.toUpperCase(), password: PASSWORD })).status, 409);
   const login = await post('/api/login', { username: username.toUpperCase(), password: PASSWORD });
-  assert.deepEqual([login.status, login.body.balance], [200, 1000]);
+  assert.deepEqual([login.status, login.body.balance], [200, 500]);
   assert.notEqual(login.body.token, made.body.token);
   const wrong = await post('/api/login', { username, password: 'wrong password' });
   const nobody = await post('/api/login', { username: newName(), password: PASSWORD });
@@ -130,7 +130,7 @@ test('shot requires a valid bet and a key', async () => {
 
 test('a miss debits the bet at every step', async () => {
   const p = await newPlayer();
-  let expected = 1000;
+  let expected = 500;
   for (const bet of BET_STEPS) {
     const r = await shoot(p, bet);
     expected -= bet;
@@ -214,11 +214,11 @@ test('impossible outcomes are refused', async () => {
     { ...ok, species: null }, { ...ok, hit: false }, { ...ok, captured: 1 }, { ...ok, hit: undefined },
     { species: null, hit: false, captured: true }, { species: null, hit: true, captured: false },
   ]) assert.equal((await shoot(p, 1, 'k', bad)).status, 400, JSON.stringify(bad));
-  assert.equal(await balance(p), 1000);
+  assert.equal(await balance(p), 500);
 });
 
 test('raw concurrent ledger writes keep a consistent running balance', async () => {
-  const p = await newPlayer(1000);
+  const p = await newPlayer();
   await Promise.all(Array.from({ length: 60 }, (_, i) => addToLedger(pool, p.id, i % 2 ? 7 : -5, 'adjust', 'test')));
   const { rows } = await pool.query(
     'SELECT balance_after AS b, sum(delta) OVER (ORDER BY id)::bigint AS s FROM ledger WHERE player_id = $1', [p.id]);
@@ -335,7 +335,7 @@ test('admin account from settings: created, unchanged, new password, taken name'
   const report = (token) => call('GET', '/api/admin/report', undefined, { token });
   assert.equal(await ensureAdmin(pool, name, 'first password'), 'created');
   const first = await login('first password');
-  assert.deepEqual([first.body.balance, (await report(first.body.token)).status], [1000, 200]);
+  assert.deepEqual([first.body.balance, (await report(first.body.token)).status], [500, 200]);
 
   assert.equal(await ensureAdmin(pool, name.toUpperCase(), 'first password'), 'unchanged');
   assert.equal((await report(first.body.token)).status, 200); // a restart logs nobody out
@@ -534,6 +534,12 @@ test('daily coins: 500 once, and a second call inside 20 hours is refused', asyn
   assert.equal(login.body.next_daily_at, first.body.next_daily_at);
   const { rows } = await pool.query("SELECT delta, balance_after FROM ledger WHERE player_id = $1 AND kind = 'daily'", [p.id]);
   assert.deepEqual(rows, [{ delta: 500, balance_after: 600 }]);
+});
+
+test('daily coins can be claimed at signup, which makes 1,000 in all', async () => {
+  const p = await newPlayer();
+  assert.deepEqual([await balance(p), (await daily(p)).body.balance], [500, 1000]);
+  assert.equal((await daily(p)).body.error, 'too_soon');
 });
 
 test('daily coins: the 20 hours, the 2,000 limit and calls at once', async () => {

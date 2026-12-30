@@ -1,6 +1,6 @@
 # Coral Kaboom
 
-A coins-only arcade game. Every player starts with 1,000 free coins. Coins have no cash value: they can't be bought, sold or cashed out.
+A coins-only arcade game. Every player starts with 500 free coins, and can claim 500 daily coins right away. Coins have no cash value: they can't be bought, sold or cashed out.
 
 It needs Node 22+ and an empty Postgres (14+) database:
 
