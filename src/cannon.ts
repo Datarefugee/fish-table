@@ -56,7 +56,11 @@ export class SideCannon {
     }).setOrigin(left ? 0 : 1, 0.5).setDepth(56);
   }
 
-  seat({ name, colour }: Seat): void {
+  /** Shows whose cannon it is, or hides it at an empty seat. */
+  seat(seat: Seat | undefined): void {
+    for (const part of [this.barrel, this.base, this.label]) part.setVisible(seat !== undefined);
+    if (!seat) return;
+    const { name, colour } = seat;
     this.base.setStrokeStyle(4, colour);
     this.label.setText(name).setColor(css(colour));
   }

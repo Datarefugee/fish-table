@@ -83,10 +83,11 @@ export class HitsLeft extends Phaser.GameObjects.Text {
     this.setOrigin(0.5).setDepth(37);
   }
 
-  show(fish: FishState | null): void {
+  show(fish: FishState | null, seatId: number): void {
     this.setVisible(fish !== null);
     if (!fish) return;
-    const { hp, species: { size: [w, h] }, angle } = fish;
+    const { species: { size: [w, h] }, angle } = fish;
+    const hp = fish.hpFor(seatId);
     this.setText(hp ? `${hp} ${hp === 1 ? 'hit' : 'hits'}` : 'CATCH ROLL').setColor(hp ? '#ffffff' : '#ffd45e');
     const above = Math.hypot(w * Math.sin(angle), h * Math.cos(angle)) / 2 + 20;
     const half = this.width / 2 + 6;

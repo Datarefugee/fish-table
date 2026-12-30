@@ -18,6 +18,7 @@ const FEED_FADE = 1;
 /** Everyone at the table with their coins, and how many players are really online. */
 export class SeatPanel {
   private readonly rows: { name: Phaser.GameObjects.Text; balance: Phaser.GameObjects.Text }[];
+  private readonly taken: Phaser.GameObjects.Text;
   private readonly note: Phaser.GameObjects.Text;
 
   constructor(scene: Phaser.Scene, room: string) {
@@ -26,7 +27,8 @@ export class SeatPanel {
       .lineStyle(2, 0x7fd0f2, 0.35).strokeRoundedRect(LEFT, TOP, W, h, 16);
     const text = (x: number, y: number, size: number, color: string) =>
       scene.add.text(x, y, '', { ...FONT, fontSize: `${size}px`, color }).setOrigin(0, 0.5).setDepth(62);
-    text(LEFT + 12, TOP + 17, 15, '#8fc9e6').setText(`Room ${room.length > 12 ? `${room.slice(0, 11)}…` : room}`);
+    text(LEFT + 12, TOP + 17, 15, '#8fc9e6').setText(`Room ${room.length > 10 ? `${room.slice(0, 9)}…` : room}`);
+    this.taken = text(LEFT + W - 12, TOP + 17, 15, '#8fc9e6').setOrigin(1, 0.5);
     this.rows = Array.from({ length: SEATS }, (_, i) => {
       const y = TOP + HEAD + ROW * (i + 0.5);
       return { name: text(LEFT + 12, y, 18, '#ffffff'), balance: text(LEFT + W - 12, y, 18, '#fff3cf').setOrigin(1, 0.5) };
@@ -35,16 +37,22 @@ export class SeatPanel {
     this.note = text(LEFT + 12, TOP + h - 14, 15, '#b5dcf0');
   }
 
-  /** `seats` in seat order. */
-  show(seats: readonly Seat[], online: number | null): void {
+  /** `seats` in seat order, undefined where empty. `online` counts real players everywhere, so it is worded apart from the seats. */
+  show(seats: readonly (Seat | undefined)[], online: number | null): void {
     this.rows.forEach(({ name, balance }, i) => {
       const seat = seats[i];
+      if (!seat) {
+        balance.setText('');
+        name.setText('Empty seat').setColor('#6f93a8').setScale(1);
+        return;
+      }
       // setText() is a no-op when the string is unchanged.
       balance.setText(seat.balance.toLocaleString('en-US'));
       name.setText(seat.name).setColor(css(seat.colour));
       name.setScale(Math.min(1, (W - 36 - balance.width) / name.width));
     });
-    this.note.setText(online === null ? '' : `${online.toLocaleString('en-US')} ${online === 1 ? 'player' : 'players'} online`);
+    this.taken.setText(`${seats.filter((s) => s).length} of ${SEATS} seats`);
+    this.note.setText(online === null ? '' : `Real players, all rooms: ${online.toLocaleString('en-US')}`);
   }
 }
 

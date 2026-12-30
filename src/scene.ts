@@ -43,7 +43,7 @@ export class GameScene extends Phaser.Scene {
   private crosshair!: Phaser.GameObjects.Image;
   private hitsLeft!: HitsLeft;
   private lastShotAt = -Infinity;
-  /** The player's seat, picked at random. Bots get the others. */
+  /** The player's seat, picked at random. Bots come and go in the others. */
   private readonly me: Seat;
   private bots!: BotDirector;
   private readonly sideCannons = new Map<number, SideCannon>();
@@ -112,14 +112,17 @@ export class GameScene extends Phaser.Scene {
         this.sideCannons.get(seat.id)!.seat(seat);
         this.feed.add(`${seat.name} joined`, seat.colour);
       },
-      left: (seat) => this.feed.add(`${seat.name} left`, seat.colour),
+      left: (seat) => {
+        this.sideCannons.get(seat.id)!.seat(undefined);
+        this.feed.add(`${seat.name} left`, seat.colour);
+      },
       chat: (seat, line) => this.feed.add(`${seat.name}: ${line}`, seat.colour),
       fired: (seat, shot, angle) => {
         this.projectiles[this.world.shots.indexOf(shot)].appear(seat.colour, BOT_CANNON_SCALE);
         this.sideCannons.get(seat.id)!.kick(angle, shot.step);
       },
     }, this.wallet.username);
-    for (const { seat } of this.bots.seated) this.sideCannons.get(seat.id)!.seat(seat);
+    for (const [id, cannon] of this.sideCannons) cannon.seat(this.bots.seat(id));
   }
 
   private async countOnline(): Promise<void> {
@@ -202,7 +205,7 @@ export class GameScene extends Phaser.Scene {
 
     world.update(dt);
     this.hitRate.update(dt);
-    for (const f of this.fish) f.sync(dt);
+    for (const f of this.fish) f.sync(dt, this.me.id);
     for (const p of this.projectiles) p.sync();
 
     // Polling isDown also covers cancelled touches, which send no pointerup.
@@ -213,7 +216,7 @@ export class GameScene extends Phaser.Scene {
     this.bots.update(dt);
     for (const c of this.sideCannons.values()) c.update(dt);
     this.me.balance = this.wallet.balance;
-    this.panel.show(Array.from({ length: SEATS }, (_, id) => (id === this.me.id ? this.me : this.bots.seat(id)!)), this.online);
+    this.panel.show(Array.from({ length: SEATS }, (_, id) => (id === this.me.id ? this.me : this.bots.seat(id))), this.online);
     this.feed.update(dt);
 
     const { target } = gunner;
@@ -221,7 +224,7 @@ export class GameScene extends Phaser.Scene {
       .setTint(target ? 0xff5a4a : 0xffffff).setAlpha(target ? 0.95 : 0.5);
     this.crosshair.rotation = target ? this.crosshair.rotation + dt * 1.5 : 0;
 
-    this.hitsLeft.show(gunner.focus);
+    this.hitsLeft.show(gunner.focus, this.me.id);
 
     this.background.update(dt);
     this.cannon.update(dt, gunner.held || gunner.auto || target || this.hoverAngle === null ? gunner.angle : this.hoverAngle);

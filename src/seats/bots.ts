@@ -8,7 +8,7 @@ import type { FishState, Rng, ShotState, World } from '../core';
 import { NAMES } from './names';
 import { Mount, mounts, Seat } from './seat';
 
-/** What a bot goes for. Never what the player is hitting, nor how worn a fish already is. */
+/** What a bot goes for. Never what the player is hitting. */
 export const PREFERENCES = ['nearest', 'biggest', 'value', 'random'] as const;
 export type Preference = (typeof PREFERENCES)[number];
 
@@ -18,6 +18,18 @@ const SKILL: Range = [0.5, 0.85];
 const STAY: Range = [90, 400]; // seconds
 /** At the end of a stay, a bot that is losing leaves only this often; the others stay on. */
 const LEAVE_WHEN_LOSING = 0.3;
+/** How many bots the table settles on, and how often. */
+const TABLES: readonly [bots: number, weight: number][] = [[2, 8], [3, 50], [4, 42]];
+const SETTLED: Range = [180, 420]; // seconds between changes of mind
+/** Now and then the table nearly empties for a short while. */
+const QUIET_CHANCE = 0.08;
+const QUIET: Range = [60, 120]; // seconds
+const ARRIVE: Range = [10, 60]; // seconds between arrivals
+const DEPART: Range = [2, 10]; // seconds between departures when there are too many
+/** Chance that the player walks up to an empty table; otherwise it is half full. */
+const EMPTY_START = 0.4;
+const HALF_FULL = 2;
+
 const IDLE: Range = [2, 8]; // seconds
 const CHAT_EVERY = 30; // seconds
 const CHAT_CHANCE = 0.04;
@@ -81,47 +93,60 @@ export class Bot {
 const between = (rng: Rng, [a, b]: Range) => a + (b - a) * rng();
 const pick = <T>(rng: Rng, from: readonly T[]): T => from[Math.floor(rng() * from.length)];
 
-/** Keeps a bot in every seat it is given, and plays them. */
+/** Seats bots, plays them, and lets them come and go. */
 export class BotDirector {
   private readonly bots = new Map<number, Bot>();
   /** Who fired the shot in each slot, and for how much. A bot may have left before its shot lands. */
   private readonly owners = new Map<ShotState, { bot: Bot; bet: number }>();
   private readonly mounts: ReadonlyMap<number, Mount>;
+  /** How many bots the table is heading for. */
+  private wanted = 0;
+  private quiet = false;
+  private changeIn = 0;
+  private moveIn = 0;
 
-  /** `seats` are the empty seats' ids. `reserved` is a name no bot may take: the player's. */
+  /**
+   * `seats` are the seats' ids that bots may use. `reserved` is a name no bot may take: the player's.
+   * With `full`, every one of those seats always has a bot; the simulator measures with that.
+   */
   constructor(
     private readonly world: World,
-    seats: readonly number[],
+    private readonly seats: readonly number[],
     private readonly chances: readonly (readonly number[])[],
     private readonly rng: Rng = Math.random,
     private readonly events: BotEvents = {},
     private readonly reserved = '',
+    private readonly full = false,
   ) {
     const places = mounts(WIDTH);
     this.mounts = new Map(seats.map((id, i) => [id, places[i]]));
-    for (const id of seats) this.seatBot(id);
+    // Never quiet to begin with, so that there is always someone on the way.
+    do this.settle(); while (this.wanted <= HALF_FULL);
+    const present = full ? seats.length : rng() < EMPTY_START ? 0 : HALF_FULL;
+    while (this.bots.size < present) this.seatBot(this.freeSeat());
+    this.moveIn = between(rng, ARRIVE);
   }
 
   get seated(): Iterable<Bot> {
     return this.bots.values();
   }
 
+  get count(): number {
+    return this.bots.size;
+  }
+
   seat(id: number): Seat | undefined {
     return this.bots.get(id)?.seat;
   }
 
-  /**
-   * Removes one bot. Another takes the seat at once, because the odds are calibrated
-   * for a full table; pass `refill` false when a person is about to sit there.
-   */
-  retire(seatId: number, refill = true): void {
+  /** Removes one bot. Its seat stays empty until another one wanders in. */
+  retire(seatId: number): void {
     const bot = this.bots.get(seatId);
     if (!bot) return;
     this.bots.delete(seatId);
+    this.world.clearSeat(seatId);
     this.events.left?.(bot.seat);
-    if (!refill) return;
-    const { seat } = this.seatBot(seatId);
-    this.events.joined?.(seat);
+    if (this.full) this.welcome(seatId);
   }
 
   /** Call when a bot's shot is used up. Returns the seat that fired it and what it won. */
@@ -136,7 +161,48 @@ export class BotDirector {
 
   /** Call once a frame, after the player has had the chance to fire. */
   update(dt: number): void {
+    if (!this.full) this.comeAndGo(dt);
     for (const bot of [...this.bots.values()]) this.play(bot, dt);
+  }
+
+  /** Picks how many bots the table heads for next, and for how long. */
+  private settle(): void {
+    const { rng } = this;
+    this.quiet = !this.quiet && rng() < QUIET_CHANCE;
+    this.changeIn = between(rng, this.quiet ? QUIET : SETTLED);
+    if (this.quiet) {
+      this.wanted = rng() < 0.5 ? 0 : 1;
+      return;
+    }
+    let roll = rng() * TABLES.reduce((sum, [, w]) => sum + w, 0);
+    this.wanted = (TABLES.find(([, w]) => (roll -= w) < 0) ?? TABLES[0])[0];
+  }
+
+  private comeAndGo(dt: number): void {
+    const { rng, bots } = this;
+    const extra = bots.size - this.wanted;
+    // A quiet spell is timed from when the table has emptied.
+    if (!(this.quiet && extra > 0) && (this.changeIn -= dt) <= 0) {
+      this.settle();
+      this.moveIn = between(rng, bots.size > this.wanted ? DEPART : ARRIVE);
+      return;
+    }
+    if (extra === 0) return;
+    // Whatever was left of a long wait to arrive does not hold up a departure.
+    if (extra > 0) this.moveIn = Math.min(this.moveIn, DEPART[1]);
+    if ((this.moveIn -= dt) > 0) return;
+    if (extra > 0) this.retire(pick(rng, [...bots.keys()]));
+    else this.welcome(this.freeSeat());
+    this.moveIn = between(rng, extra > 0 ? DEPART : ARRIVE);
+  }
+
+  private freeSeat(): number {
+    return pick(this.rng, this.seats.filter((id) => !this.bots.has(id)));
+  }
+
+  private welcome(id: number): void {
+    const { seat } = this.seatBot(id);
+    this.events.joined?.(seat);
   }
 
   private seatBot(id: number): Bot {
@@ -157,7 +223,7 @@ export class BotDirector {
       betDriftSeconds: between(rng, [20, 90]),
       idleChance: between(rng, [0.01, 0.05]),
       chatLines: Array.from({ length: 4 }, () => pick(rng, CHAT)),
-      // One of each at a full table, so that the mix the odds were calibrated on stays put.
+      // All different while they last, so that the mix the odds were calibrated on stays put.
       prefers: free(PREFERENCES, others.map((o) => o.prefers)),
     }, Math.round(between(rng, [400, 6000])), rng);
     this.bots.set(id, bot);
@@ -168,7 +234,7 @@ export class BotDirector {
     const { rng } = this;
     const { profile, seat } = bot;
     if ((bot.leaveIn -= dt) <= 0) {
-      if (seat.balance >= bot.startBalance || rng() < LEAVE_WHEN_LOSING) return this.retire(seat.id);
+      if (seat.balance >= bot.startBalance || rng() < LEAVE_WHEN_LOSING) return this.goHome(bot);
       bot.leaveIn = between(rng, STAY);
     }
     if ((bot.driftIn -= dt) <= 0) {
@@ -185,10 +251,16 @@ export class BotDirector {
       if (rng() < profile.idleChance) bot.fireIn = between(rng, IDLE);
     }
     while (seat.balance < BET_STEPS[profile.tier]) {
-      if (profile.tier === 0) return this.retire(seat.id);
+      if (profile.tier === 0) return this.goHome(bot);
       profile.tier--;
     }
     if (bot.fireIn <= 0) this.shoot(bot);
+  }
+
+  /** Leaves of its own accord. The next arrival takes the usual time. */
+  private goHome(bot: Bot): void {
+    if (this.bots.size === this.wanted) this.moveIn = between(this.rng, ARRIVE);
+    this.retire(bot.seat.id);
   }
 
   private shoot(bot: Bot): void {

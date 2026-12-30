@@ -31,11 +31,12 @@ export class Fish extends Phaser.GameObjects.Sprite {
     this.glow = scene.add.image(0, 0, ATLAS, 'glow').setTint(0xffc933).setVisible(false);
   }
 
-  /** Matches the sprite to its slot. Call every frame after the world has moved. */
-  sync(dt: number): void {
+  /** Matches the sprite to its slot, with the wear the player's seat has done. Call every frame after the world has moved. */
+  sync(dt: number, seatId: number): void {
     const s = this.slot;
     this.setActive(s.active).setVisible(s.active);
-    const final = s.active && s.hp === 0;
+    const hp = s.hpFor(seatId);
+    const final = s.active && hp === 0;
     this.glow.setVisible(final);
     if (!s.active) return;
     if (s.serial !== this.serial) this.appear();
@@ -53,7 +54,7 @@ export class Fish extends Phaser.GameObjects.Sprite {
     }
     this.flash -= dt;
     if (this.flash > 0) this.setTintFill(0xffffff);
-    else this.setTint(final ? mix(HEALTHY, GOLD, 0.35 + 0.65 * beat) : mix(HEALTHY, WORN, 1 - s.hp / s.species.hp));
+    else this.setTint(final ? mix(HEALTHY, GOLD, 0.35 + 0.65 * beat) : mix(HEALTHY, WORN, 1 - hp / s.species.hp));
   }
 
   private appear(): void {

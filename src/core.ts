@@ -10,6 +10,9 @@ import {
 
 export type Rng = () => number;
 
+/** The game has 5; the simulator also tries bigger tables. */
+const MAX_SEATS = 8;
+
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /** Vertical band fish swim in; the bottom is kept clear for the cannon. */
@@ -28,8 +31,8 @@ export class FishState {
   y = 0;
   angle = 0;
   dir: 1 | -1 = 1;
-  /** Shots taken since spawning, rolls included. */
-  hits = 0;
+  /** Shots taken since spawning from each seat, rolls included. Wear is never shared: a seat rolls only after its own hits. */
+  private readonly hits = new Uint16Array(MAX_SEATS);
 
   private speed = 0;
   private travelled = 0;
@@ -47,7 +50,7 @@ export class FishState {
     this.index = SPECIES.indexOf(species);
     this.speed = species.speed[0] + (species.speed[1] - species.speed[0]) * rng();
     this.dir = rng() < 0.5 ? 1 : -1;
-    this.hits = 0;
+    this.hits.fill(0);
     this.travelled = 0;
     this.segment = 0;
     this.buildPath(rng);
@@ -98,9 +101,22 @@ export class FishState {
     }
   }
 
-  /** Hits left before the next one is a capture roll. */
-  get hp(): number {
-    return Math.max(0, this.species.hp - this.hits);
+  hitsFrom(seatId: number): number {
+    return this.hits[seatId];
+  }
+
+  /** Hits a seat still has to land before its next one is a capture roll. */
+  hpFor(seatId: number): number {
+    return Math.max(0, this.species.hp - this.hits[seatId]);
+  }
+
+  /** Records a hit, and returns whether it was a roll. */
+  hitBy(seatId: number): boolean {
+    return this.hits[seatId]++ >= this.species.hp;
+  }
+
+  forget(seatId: number): void {
+    this.hits[seatId] = 0;
   }
 
   private moveTo(distance: number): void {
@@ -266,6 +282,11 @@ export class World {
     return shot;
   }
 
+  /** Call when someone leaves a seat, so that the next one there starts afresh. */
+  clearSeat(seatId: number): void {
+    for (const f of this.fish) f.forget(seatId);
+  }
+
   /** One frame: collisions for the last movement, then movement, then spawning. */
   update(dt: number): void {
     for (const shot of this.shots) {
@@ -276,9 +297,8 @@ export class World {
       const fish = shot.target;
       if (fish?.active) {
         shot.active = false;
-        const rolled = fish.hp === 0;
+        const rolled = fish.hitBy(shot.seatId);
         const captured = rolled && this.rng() < this.chances[shot.step][fish.index];
-        fish.hits++;
         if (captured) fish.active = false;
         this.events.hit?.(shot, fish, captured, rolled);
       }
