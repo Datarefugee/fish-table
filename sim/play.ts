@@ -23,6 +23,8 @@ export interface Result {
   /** Fish that reached their first roll, and the hits that took. */
   worn: number[];
   wornHits: number[];
+  /** Fish that left the screen uncaptured after taking at least one hit. */
+  escaped: number[];
 }
 
 /** mulberry32: small seeded generator, so every run is repeatable. */
@@ -40,7 +42,7 @@ function seeded(seed: number): Rng {
 export function play(step: number, shots: number, seed: number, player: Player, chances?: number[][]): Result {
   const rng = seeded(seed);
   const zeros = () => SPECIES.map(() => 0);
-  const out: Result = { shots: 0, hits: zeros(), rolls: zeros(), captures: zeros(), worn: zeros(), wornHits: zeros() };
+  const out: Result = { shots: 0, hits: zeros(), rolls: zeros(), captures: zeros(), worn: zeros(), wornHits: zeros(), escaped: zeros() };
   /** Fish already rolled on, by slot. */
   const rolledOn = new Map<FishState, number>();
   let counting = false;
@@ -62,6 +64,9 @@ export function play(step: number, shots: number, seed: number, player: Player, 
     },
     miss() {
       if (counting) out.shots++;
+    },
+    left(fish) {
+      if (counting && fish.hits > 0) out.escaped[fish.index]++;
     },
   }, rng, chances);
 

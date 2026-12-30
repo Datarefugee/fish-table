@@ -15,10 +15,8 @@ import { play, Player, PLAYERS, Result } from './play';
 const TOLERANCE = 0.01; // relative: 0.9405 to 0.9595
 const BATCH_SHOTS = 40_000;
 const REFERENCE: Player = 'auto-fire + target lock';
-/** Going only for minnows, the most generously biased fish: from the usual lower bound up to this ceiling. */
-const CEILING_PLAYER: Player = 'lock, minnows only';
-const CEILING = 0.98;
-const FLOOR = RTP * (1 - TOLERANCE);
+/** Return per shot fired that every style in PLAYERS must stay inside, at every bet. */
+const BAND = [0.93, 1.0];
 const ROUNDS = 5;
 /** Largest hit-rate change allowed between the last two calibration rounds. */
 const SETTLED = 0.005;
@@ -26,7 +24,6 @@ const SETTLED = 0.005;
 const CALIBRATE_SEED = 1_000_000;
 const CHECK_SEED = 2_000_000;
 const STYLE_SEED = 3_000_000;
-const CEILING_SEED = 4_000_000;
 
 interface Job { step: number; seed: number; player: Player; chances: number[][] }
 
@@ -71,7 +68,7 @@ function total(rs: Result[]): Result {
   return {
     shots: sum(rs.map((r) => r.shots)),
     hits: add('hits'), rolls: add('rolls'), captures: add('captures'),
-    worn: add('worn'), wornHits: add('wornHits'),
+    worn: add('worn'), wornHits: add('wornHits'), escaped: add('escaped'),
   };
 }
 
@@ -120,28 +117,23 @@ async function main(): Promise<void> {
   if (!Number.isInteger(batches) || batches < 2) throw new Error('--batches must be a whole number, 2 or more');
   const chances = process.argv.includes('--calibrate') ? await calibrate(batches) : CAPTURE_CHANCES.map((c) => [...c]);
 
-  const measure = async (player: Player, seed: number) => (await sessions(batches, seed, player, chances)).map((rs, step) => {
+  const measure = async (player: Player, seed: number, count: number) => (await sessions(count, seed, player, chances)).map((rs, step) => {
     const t = total(rs);
     const rtp = rtpOf(t, chances[step]);
     const each = rs.map((r) => rtpOf(r, chances[step]));
-    const se = Math.sqrt(sum(each.map((v) => (v - sum(each) / batches) ** 2)) / (batches - 1) / batches);
+    const se = Math.sqrt(sum(each.map((v) => (v - sum(each) / count) ** 2)) / (count - 1) / count);
     const hitRate = sum(t.hits) / t.shots;
     const paid = paidOf(t);
     const paidSe = Math.sqrt(sum(t.captures.map((c, i) => c * SPECIES[i].multiplier ** 2)) / t.shots - paid ** 2) / Math.sqrt(t.shots);
     // The rolls themselves must agree with the chances they were given.
     return { t, rtp, se, hitRate, paid, paidSe, rollsOk: Math.abs(paid - rtp) < 4 * paidSe };
   });
-  const rows = (await measure(REFERENCE, CHECK_SEED)).map((r) => ({ ...r, pass: Math.abs(r.rtp / RTP - 1) <= TOLERANCE && r.rollsOk }));
-  const ceiling = (await measure(CEILING_PLAYER, CEILING_SEED)).map((r) => ({ ...r, pass: r.rtp >= FLOOR && r.rtp <= CEILING && r.rollsOk }));
-
-  const styles: string[][] = [];
+  const rows = (await measure(REFERENCE, CHECK_SEED, batches)).map((r) => ({ ...r, pass: Math.abs(r.rtp / RTP - 1) <= TOLERANCE && r.rollsOk }));
+  const inBand = (r: { rtp: number; rollsOk: boolean }) => r.rtp >= BAND[0] && r.rtp <= BAND[1] && r.rollsOk;
+  const styles: { player: Player; rows: (typeof rows)[number][] }[] = [];
   for (const player of Object.keys(PLAYERS) as Player[]) {
-    if (player === REFERENCE || player === CEILING_PLAYER) continue;
-    const rs = await sessions(4, STYLE_SEED, player, chances);
-    styles.push([player, ...rs.map((r, step) => {
-      const t = total(r);
-      return `${rtpOf(t, chances[step]).toFixed(3)} (${pct(sum(t.hits) / t.shots, 0)})`;
-    })]);
+    const measured = player === REFERENCE ? rows : await measure(player, STYLE_SEED, Math.max(2, Math.ceil(batches / 2)));
+    styles.push({ player, rows: measured.map((r) => ({ ...r, pass: inBand(r) })) });
   }
 
   const names = SPECIES.map((s) => `${s.id} x${s.multiplier}`);
@@ -149,9 +141,12 @@ async function main(): Promise<void> {
     table(['Bet', 'Shots/sec', 'RTP per shot fired', 'Std. error', 'RTP per hit', 'Hit rate', 'Shots per capture', 'Paid out by the rolls', 'Result'],
       rows.map((r, i) => [BET_STEPS[i], TIERS[i].cadence, `**${r.rtp.toFixed(4)}**`, r.se.toFixed(4), (r.rtp / r.hitRate).toFixed(4), pct(r.hitRate),
         (r.t.shots / sum(r.t.captures)).toFixed(1), `${r.paid.toFixed(3)} ± ${r.paidSe.toFixed(3)}`, r.pass ? 'PASS' : '**FAIL**'])),
-    `\n"${CEILING_PLAYER}" must return between ${FLOOR.toFixed(4)} and ${CEILING}:\n`,
-    table(['Bet', 'RTP per shot fired', 'Std. error', 'Hit rate', 'Allowed', 'Paid out by the rolls', 'Result'],
-      ceiling.map((r, i) => [BET_STEPS[i], `**${r.rtp.toFixed(4)}**`, r.se.toFixed(4), pct(r.hitRate), `${FLOOR.toFixed(4)} to ${CEILING}`, `${r.paid.toFixed(3)} ± ${r.paidSe.toFixed(3)}`, r.pass ? 'PASS' : '**FAIL**'])),
+    `\nEvery way of playing must return between ${BAND[0].toFixed(2)} and ${BAND[1].toFixed(2)} per shot fired (hit rate in brackets):\n`,
+    table(['Style', ...BET_STEPS.map((b) => `Bet ${b}`), 'Result'], styles.map((s) => [
+      s.player,
+      ...s.rows.map((r) => (r.pass ? `${r.rtp.toFixed(3)} (${pct(r.hitRate, 0)})` : `**${r.rtp.toFixed(3)}** (${pct(r.hitRate, 0)})`)),
+      s.rows.every((r) => r.pass) ? 'PASS' : '**FAIL**',
+    ])),
     '\nHits to bring a fish to zero HP, measured on every fish that got there:\n',
     table(['Bet', ...names], [
       ['HP', ...SPECIES.map((s) => s.hp)],
@@ -163,8 +158,8 @@ async function main(): Promise<void> {
     table(['Bet', ...names], chances.map((c, i) => [BET_STEPS[i], ...c.map((p, s) => (SPECIES[s].hp + 1 / p).toFixed(1))])),
     '\nShots spent per capture, counting misses and fish that got away:\n',
     table(['Bet', ...names], rows.map((r, i) => [BET_STEPS[i], ...r.t.captures.map((c, s) => (r.t.hits[s] / c / r.hitRate).toFixed(1))])),
-    '\nRTP per shot fired for other ways of playing (hit rate in brackets; information only, not part of the check):\n',
-    table(['Style', ...BET_STEPS.map((b) => `Bet ${b}`)], styles),
+    '\nEscape rate: of the fish that took at least one hit, how many left the screen uncaptured:\n',
+    table(['Bet', ...names], rows.map((r, i) => [BET_STEPS[i], ...r.t.escaped.map((e, s) => pct(e / (e + r.t.captures[s])))])),
   ].join('\n');
 
   const readme = readFileSync('README.md', 'utf8');
@@ -175,7 +170,7 @@ async function main(): Promise<void> {
 
   console.log(`\n${intro}${report}\n`);
   const failures = (player: Player, checked: { pass: boolean }[]) => checked.flatMap((r, i) => (r.pass ? [] : [`bet ${BET_STEPS[i]} (${player})`]));
-  const failed = [...failures(REFERENCE, rows), ...failures(CEILING_PLAYER, ceiling)];
+  const failed = [...failures(REFERENCE, rows), ...styles.flatMap((s) => failures(s.player, s.rows).map((f) => `${f} outside the band`))];
   if (failed.length) {
     console.error(`RTP CHECK FAILED: ${failed.join(', ')}. If you changed fish, cannon or multipliers, run: npm run calibrate`);
     process.exitCode = 1;

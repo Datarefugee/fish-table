@@ -225,6 +225,8 @@ export interface WorldEvents {
   hit?(shot: ShotState, fish: FishState, captured: boolean, rolled: boolean): void;
   /** A shot used all its bounces without hitting anything. */
   miss?(shot: ShotState): void;
+  /** A fish swam off the screen uncaptured. */
+  left?(fish: FishState): void;
 }
 
 export class World {
@@ -277,7 +279,11 @@ export class World {
       this.spawnTimer -= SPAWN_INTERVAL;
       this.spawn();
     }
-    for (const f of this.fish) if (f.active) f.advance(dt);
+    for (const f of this.fish) {
+      if (!f.active) continue;
+      f.advance(dt);
+      if (!f.active) this.events.left?.(f);
+    }
     for (const s of this.shots) {
       if (!s.active) continue;
       s.advance(dt);
