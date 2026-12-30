@@ -1,0 +1,21 @@
+{
+  "name": "fish-cannon",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "predev": "node -e \"const f=require('fs');f.existsSync('node_modules/vite')&&f.existsSync('node_modules/phaser')||require('child_process').execSync('npm install',{stdio:'inherit'})\"",
+    "dev": "vite",
+    "build": "tsc && npm run sim && vite build",
+    "sim": "vite build --logLevel warn --ssr sim/run.ts --outDir node_modules/.sim && node node_modules/.sim/run.js",
+    "calibrate": "npm run sim -- --calibrate"
+  },
+  "dependencies": {
+    "phaser": "^3.90.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.6"
+  }
+}

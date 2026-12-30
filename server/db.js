@@ -1,0 +1,60 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import pg from 'pg';
+
+// Postgres bigint arrives as a string. Convert it, but never lose a cent silently.
+pg.types.setTypeParser(pg.types.builtins.INT8, (text) => {
+  const value = Number(text);
+  if (!Number.isSafeInteger(value)) throw new Error(`bigint out of safe range: ${text}`);
+  return value;
+});
+
+export function createPool(connectionString = process.env.DATABASE_URL) {
+  if (!connectionString) throw new Error('Set DATABASE_URL, e.g. postgres://user:password@localhost:5432/fish_cannon');
+  const pool = new pg.Pool({ connectionString });
+  // Without a listener, a dropped idle connection would crash the process.
+  pool.on('error', (err) => console.error('Idle Postgres connection failed:', err.message));
+  return pool;
+}
+
+/** Runs `fn` in one transaction: commits if it returns, rolls back if it throws. */
+export async function transaction(pool, fn) {
+  const client = await pool.connect();
+  let broken;
+  try {
+    await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK').catch((e) => { broken = e; });
+    throw err;
+  } finally {
+    client.release(broken);
+  }
+}
+
+export async function applySchema(pool) {
+  const sql = await readFile(new URL('./schema.sql', import.meta.url), 'utf8');
+  await transaction(pool, async (db) => {
+    await db.query("SELECT pg_advisory_xact_lock(hashtext('fish-cannon-schema'))");
+    await db.query(sql);
+  });
+}
+
+export async function getBalance(db, playerId) {
+  const { rows } = await db.query(
+    'SELECT balance_after_cents FROM ledger WHERE player_id = $1 ORDER BY id DESC LIMIT 1',
+    [playerId],
+  );
+  return rows[0]?.balance_after_cents ?? 0;
+}
+
+export const hashToken = (token) => createHash('sha256').update(token).digest('hex');
+
+/** Returns the raw token. Only its hash is stored, so it cannot be recovered later. */
+export async function createSession(db, playerId) {
+  const token = randomBytes(32).toString('base64url');
+  await db.query('INSERT INTO sessions (token, player_id) VALUES ($1, $2)', [hashToken(token), playerId]);
+  return token;
+}

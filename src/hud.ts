@@ -1,0 +1,94 @@
+import Phaser from 'phaser';
+import { HEIGHT, WIDTH } from './config';
+import { Gunner } from './core';
+import { ATLAS } from './textures';
+import { Wallet } from './wallet';
+
+const PANEL_X = 122;
+const PANEL_Y = HEIGHT - 104;
+const FONT = { fontFamily: 'system-ui, sans-serif', fontStyle: 'bold' };
+const DIM = 0.35;
+
+const format = (n: number) => n.toLocaleString('en-US');
+
+export interface HudActions {
+  trigger(pointer: Phaser.Input.Pointer): void;
+  betChanged(): void;
+}
+
+/** Balance and shot counters, bet selector (bottom-left), fire button and AUTO / LOCK toggles (bottom-right). */
+export class Hud {
+  private readonly balance: Phaser.GameObjects.Text;
+  private readonly shots: Phaser.GameObjects.Text;
+  private readonly bet: Phaser.GameObjects.Text;
+  private readonly up: Phaser.GameObjects.Image;
+  private readonly down: Phaser.GameObjects.Image;
+  private readonly fire: Phaser.GameObjects.Image;
+  private readonly warning: Phaser.GameObjects.Image;
+  private readonly auto: Phaser.GameObjects.Image;
+  private readonly lock: Phaser.GameObjects.Image;
+  private pulse = 0;
+
+  constructor(
+    private readonly scene: Phaser.Scene,
+    private readonly wallet: Wallet,
+    private readonly gunner: Gunner,
+    actions: HudActions,
+  ) {
+    scene.add.graphics().setDepth(60)
+      .fillStyle(0x03142b, 0.6).fillRoundedRect(20, 20, 250, 60, 30).fillRoundedRect(WIDTH - 220, 20, 200, 60, 30)
+      .lineStyle(2, 0x7fd0f2, 0.45).strokeRoundedRect(20, 20, 250, 60, 30).strokeRoundedRect(WIDTH - 220, 20, 200, 60, 30);
+    scene.add.image(52, 50, ATLAS, 'coin').setDepth(61);
+    this.label(WIDTH - 198, 50, 'SHOTS', 20, '#8fc9e6').setOrigin(0, 0.5);
+    this.balance = this.label(250, 50, '', 32, '#fff3cf').setOrigin(1, 0.5);
+    this.shots = this.label(WIDTH - 42, 50, '', 28, '#e8faff').setOrigin(1, 0.5);
+
+    // The panel is interactive only so that taps on it don't fire the cannon.
+    scene.add.image(PANEL_X, PANEL_Y, ATLAS, 'panel').setDepth(60).setInteractive();
+    this.warning = scene.add.image(PANEL_X, PANEL_Y, ATLAS, 'panelWarning').setDepth(61).setAlpha(0);
+    this.label(PANEL_X - 48, PANEL_Y - 48, 'BET', 22, '#8fc9e6');
+    this.bet = this.label(PANEL_X - 48, PANEL_Y + 10, '', 58, '#ffd45e');
+
+    const arrow = (dy: number, by: 1 | -1) =>
+      this.button(PANEL_X + 52, PANEL_Y + dy, 'arrow', () => {
+        wallet.stepBet(by);
+        actions.betChanged();
+      });
+    this.up = arrow(-41, 1);
+    this.down = arrow(41, -1).setFlipY(true);
+    this.fire = this.button(WIDTH - 100, HEIGHT - 100, 'fire', actions.trigger);
+
+    const toggle = (x: number, text: string, onDown: () => void) => {
+      const image = this.button(x, HEIGHT - 226, 'toggleOff', onDown);
+      this.label(x, HEIGHT - 226, text, 22, '#e8faff').setDepth(63);
+      return image;
+    };
+    this.auto = toggle(WIDTH - 150, 'AUTO', () => { gunner.auto = !gunner.auto; });
+    this.lock = toggle(WIDTH - 52, 'LOCK', () => { gunner.lock = !gunner.lock; });
+    this.update(0);
+  }
+
+  private label(x: number, y: number, text: string, size: number, color: string): Phaser.GameObjects.Text {
+    return this.scene.add.text(x, y, text, { ...FONT, fontSize: `${size}px`, color }).setOrigin(0.5).setDepth(62);
+  }
+
+  private button(x: number, y: number, frame: string, onDown: (pointer: Phaser.Input.Pointer) => void): Phaser.GameObjects.Image {
+    return this.scene.add.image(x, y, ATLAS, frame).setDepth(62).setInteractive({ useHandCursor: true }).on('pointerdown', onDown);
+  }
+
+  update(dt: number): void {
+    const { wallet } = this;
+    // setText() is a no-op when the string is unchanged.
+    this.balance.setText(format(wallet.balance));
+    this.shots.setText(format(wallet.shotsFired));
+    this.bet.setText(String(wallet.bet));
+    this.up.setAlpha(wallet.canStep(1) ? 1 : DIM);
+    this.down.setAlpha(wallet.canStep(-1) ? 1 : DIM);
+    this.auto.setFrame(this.gunner.auto ? 'toggleOn' : 'toggleOff');
+    this.lock.setFrame(this.gunner.lock ? 'toggleOn' : 'toggleOff');
+    this.fire.setAlpha(wallet.canAfford ? 1 : DIM);
+
+    this.pulse = wallet.canAfford ? 0 : this.pulse + dt;
+    this.warning.setAlpha(wallet.canAfford ? 0 : 0.55 - 0.45 * Math.cos(this.pulse * Math.PI * 2 * 1.4));
+  }
+}
