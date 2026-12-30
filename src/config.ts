@@ -1,4 +1,5 @@
 import betSteps from './bet-steps.json';
+import multipliers from './multipliers.json';
 
 export const WIDTH = 720;
 export const HEIGHT = 1280;
@@ -12,7 +13,6 @@ export const SPAWN_INTERVAL = 0.5; // seconds
 export const INITIAL_FISH = 8;
 export const MAX_BOUNCES = 3;
 
-export const STARTING_BALANCE = 1000;
 /** Whole numbers, ascending. Each step has its own cannon tier. The server reads the same file. */
 export const BET_STEPS: readonly number[] = betSteps;
 export const MIN_SHOT_INTERVAL = 60; // ms, hard limit for taps
@@ -25,7 +25,7 @@ export type SpeciesId = 'minnow' | 'clownfish' | 'puffer' | 'turtle' | 'shark' |
 export interface Species {
   id: SpeciesId;
   weight: number;
-  /** A capture pays the bet times this. */
+  /** A capture wins the bet times this. Kept in multipliers.json, which the server reads too. */
   multiplier: number;
   /** Tilts return between species; normalised so the total stays at RTP. */
   rtpBias: number;
@@ -44,12 +44,12 @@ export interface Species {
 }
 
 export const SPECIES: readonly Species[] = [
-  { id: 'minnow', weight: 45, multiplier: 3, rtpBias: 1.06, speed: [65, 88], size: [76, 44], hit: [32, 13], sway: 150, swimRate: 2.4, color: 0x9be8ff },
-  { id: 'clownfish', weight: 25, multiplier: 5, rtpBias: 1.03, speed: [55, 80], size: [108, 84], hit: [44, 25], sway: 140, swimRate: 1.8, color: 0xff9a3c },
-  { id: 'puffer', weight: 15, multiplier: 10, rtpBias: 1.0, speed: [42, 60], size: [128, 120], hit: [48, 44], sway: 110, swimRate: 1.3, color: 0xffe066 },
-  { id: 'turtle', weight: 9, multiplier: 20, rtpBias: 0.97, speed: [42, 55], size: [176, 160], hit: [68, 48], sway: 110, swimRate: 0.6, color: 0x7be08a },
-  { id: 'shark', weight: 5, multiplier: 50, rtpBias: 0.92, speed: [60, 88], size: [300, 156], hit: [132, 36], sway: 100, swimRate: 0.9, color: 0xa9c8e8 },
-  { id: 'dragon', weight: 1, multiplier: 150, rtpBias: 0.85, speed: [42, 52], size: [480, 240], hit: [220, 48], sway: 80, swimRate: 0.55, color: 0xffc83d },
+  { id: 'minnow', weight: 45, multiplier: multipliers.minnow, rtpBias: 1.06, speed: [65, 88], size: [76, 44], hit: [32, 13], sway: 150, swimRate: 2.4, color: 0x9be8ff },
+  { id: 'clownfish', weight: 25, multiplier: multipliers.clownfish, rtpBias: 1.03, speed: [55, 80], size: [108, 84], hit: [44, 25], sway: 140, swimRate: 1.8, color: 0xff9a3c },
+  { id: 'puffer', weight: 15, multiplier: multipliers.puffer, rtpBias: 1.0, speed: [42, 60], size: [128, 120], hit: [48, 44], sway: 110, swimRate: 1.3, color: 0xffe066 },
+  { id: 'turtle', weight: 9, multiplier: multipliers.turtle, rtpBias: 0.97, speed: [42, 55], size: [176, 160], hit: [68, 48], sway: 110, swimRate: 0.6, color: 0x7be08a },
+  { id: 'shark', weight: 5, multiplier: multipliers.shark, rtpBias: 0.92, speed: [60, 88], size: [300, 156], hit: [132, 36], sway: 100, swimRate: 0.9, color: 0xa9c8e8 },
+  { id: 'dragon', weight: 1, multiplier: multipliers.dragon, rtpBias: 0.85, speed: [42, 52], size: [480, 240], hit: [220, 48], sway: 80, swimRate: 0.55, color: 0xffc83d },
 ];
 
 const TOTAL_WEIGHT = SPECIES.reduce((sum, s) => sum + s.weight, 0);

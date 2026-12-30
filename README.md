@@ -1,6 +1,13 @@
 # Fish Cannon
 
-`npm run dev` runs the game. `npm run build` type-checks, runs the RTP check below and fails if any bet step is out of range.
+A coins-only arcade game. Every player starts with 1,000 free coins. Coins have no cash value: they can't be bought, sold or cashed out.
+
+It needs Node 22+ and an empty Postgres (14+) database:
+
+    export DATABASE_URL=postgres://user:password@localhost:5432/fish_cannon
+    npm run dev     # installs packages, then runs the API and the game
+
+`npm run build` type-checks, runs the RTP check below and fails if any bet step is out of range. After it, `npm start` in `server/` serves the game and the API together.
 
 ## Capture model
 
@@ -24,18 +31,28 @@ The game logs its real hit rate per bet step to the console every 60 seconds, an
 
 ## Server
 
-`server/` is an Express + Postgres (14+) API. The game does not use it yet. It needs the `src/` folder beside it, because both read `src/bet-steps.json`. One coin is one cent.
+`server/` is an Express + Postgres API. It needs the `src/` folder beside it, because both read `src/bet-steps.json` and `src/multipliers.json`.
 
     cd server && npm install
-    export DATABASE_URL=postgres://user:password@localhost:5432/fish_cannon
-    npm run seed    # test player with 100000 cents; prints a token
+    npm run seed                 # test player with 100000 coins; prints a password and a token
     npm start
+    npm run report               # every player's newest sessions
+    npm run report -- username   # one player's
     TEST_DATABASE_URL=postgres://.../throwaway npm test
 
-- `POST /api/session`: 5 requests a minute per IP. Send `{"username"}` to create a player, or a bearer token to resume one.
-- `POST /api/shot`: 40 requests a second per player. Needs a bearer token, an `Idempotency-Key` header and `{"bet_cents"}` matching a bet step.
-- Sessions expire after 30 days without use. A daily job deletes them, and idempotency records older than 30 days.
-- Behind a reverse proxy, set `TRUST_PROXY` to the number of proxies, or all players share one IP limit. Rate limits are counted per server process.
+- The server holds the balance. The browser stores only the login token.
+- `POST /api/signup` and `/api/login` take `{"username", "password"}`. 5 requests a minute per IP, both together. Passwords are stored as salted scrypt hashes. There is no password reset.
+- `POST /api/shot` debits one shot. It needs a bearer token, an `Idempotency-Key` header and `{"bet"}` matching a bet step. 40 requests a second per player.
+- `POST /api/results` stores how shots ended: `{"results": [{"shot_id", "species", "captured"}]}`, with `species` null for a miss. The server works out the win. Each shot takes one result.
+- `GET /api/me` and `POST /api/logout` do what they say.
+- Sessions expire after 30 days without use. A daily job deletes them, and idempotency records older than 30 days. Shots and the ledger are kept.
+- Behind a reverse proxy, set `TRUST_PROXY` to the number of proxies, or all players share one IP limit. Rate limits are counted per server process. Use HTTPS in public, as passwords are sent to the server.
+
+### Session report
+
+One row per login: shots, hit rate against the calibrated one, measured return against 0.95, and how far ordinary luck can move the return. A session is flagged when its return is more than 4 times that above 0.95, or its hit rate is more than 5 points off. Below 500 shots it only says "too few shots".
+
+Captures are decided in the browser, and the server believes what it is told. The report can show a cheat afterwards; it cannot stop one.
 
 ## RTP check
 

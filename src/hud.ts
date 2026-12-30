@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { HEIGHT, WIDTH } from './config';
 import { Gunner } from './core';
 import { HitRateMonitor } from './hitrate';
+import { signOut } from './login';
 import { ATLAS } from './textures';
 import { Wallet } from './wallet';
 
@@ -28,6 +29,7 @@ export class Hud {
   private readonly warning: Phaser.GameObjects.Image;
   private readonly auto: Phaser.GameObjects.Image;
   private readonly lock: Phaser.GameObjects.Image;
+  private readonly offline: Phaser.GameObjects.Text;
   private debug?: Phaser.GameObjects.Text;
   private pulse = 0;
 
@@ -45,6 +47,14 @@ export class Hud {
     this.label(WIDTH - 248, 50, 'SHOTS', 20, '#8fc9e6').setOrigin(0, 0.5);
     this.balance = this.label(250, 50, '', 32, '#fff3cf').setOrigin(1, 0.5);
     this.shots = this.label(WIDTH - 42, 50, '', 28, '#e8faff').setOrigin(1, 0.5);
+
+    this.label(WIDTH / 2, 38, wallet.username, 18, '#e8faff').setScale(Math.min(1, 14 / wallet.username.length));
+    this.label(WIDTH / 2, 64, 'Log out', 18, '#8fc9e6').setPadding(24, 10).setInteractive({ useHandCursor: true })
+      .once('pointerdown', () => {
+        gunner.auto = false;
+        void Promise.race([wallet.flush(), new Promise((r) => setTimeout(r, 1500))]).then(signOut);
+      });
+    this.offline = this.label(WIDTH / 2, 130, 'Reconnecting…', 28, '#ffd45e').setVisible(false);
 
     // The panel is interactive only so that taps on it don't fire the cannon.
     scene.add.image(PANEL_X, PANEL_Y, ATLAS, 'panel').setDepth(60).setInteractive();
@@ -91,7 +101,8 @@ export class Hud {
     this.down.setAlpha(wallet.canStep(-1) ? 1 : DIM);
     this.auto.setFrame(this.gunner.auto ? 'toggleOn' : 'toggleOff');
     this.lock.setFrame(this.gunner.lock ? 'toggleOn' : 'toggleOff');
-    this.fire.setAlpha(wallet.canAfford ? 1 : DIM);
+    this.fire.setAlpha(wallet.canFire ? 1 : DIM);
+    this.offline.setVisible(!wallet.online);
 
     this.pulse = wallet.canAfford ? 0 : this.pulse + dt;
     this.warning.setAlpha(wallet.canAfford ? 0 : 0.55 - 0.45 * Math.cos(this.pulse * Math.PI * 2 * 1.4));

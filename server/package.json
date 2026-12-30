@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node index.js",
     "seed": "node seed.js",
+    "report": "node report.js",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {

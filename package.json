@@ -4,8 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "predev": "node -e \"const f=require('fs');f.existsSync('node_modules/vite')&&f.existsSync('node_modules/phaser')||require('child_process').execSync('npm install',{stdio:'inherit'})\"",
-    "dev": "vite",
+    "dev": "node scripts/dev.mjs",
     "build": "tsc && npm run sim && vite build",
     "sim": "vite build --logLevel warn --ssr sim/run.ts --outDir node_modules/.sim && node node_modules/.sim/run.js",
     "calibrate": "npm run sim -- --calibrate"

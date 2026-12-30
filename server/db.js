@@ -5,7 +5,7 @@ import pg from 'pg';
 /** A session expires after this long unused; shot_requests are kept this long. */
 export const RETENTION = '30 days';
 
-// Postgres bigint arrives as a string. Convert it, but never lose a cent silently.
+// Postgres bigint arrives as a string. Convert it, but never lose precision silently.
 pg.types.setTypeParser(pg.types.builtins.INT8, (text) => {
   const value = Number(text);
   if (!Number.isSafeInteger(value)) throw new Error(`bigint out of safe range: ${text}`);
@@ -45,12 +45,23 @@ export async function applySchema(pool) {
   });
 }
 
+/** Current balance, and the ledger row it comes from (0 if the player has none). */
 export async function getBalance(db, playerId) {
   const { rows } = await db.query(
-    'SELECT balance_after_cents FROM ledger WHERE player_id = $1 ORDER BY id DESC LIMIT 1',
+    'SELECT id AS ledger_id, balance_after AS balance FROM ledger WHERE player_id = $1 ORDER BY id DESC LIMIT 1',
     [playerId],
   );
-  return rows[0]?.balance_after_cents ?? 0;
+  return rows[0] ?? { ledger_id: 0, balance: 0 };
+}
+
+/** Adds one ledger row and returns the balance after it, which a trigger computes (see schema.sql). */
+export async function addToLedger(db, playerId, delta, kind, note) {
+  const { rows } = await db.query(
+    `INSERT INTO ledger (player_id, delta, kind, note) VALUES ($1, $2, $3, $4)
+     RETURNING id AS ledger_id, balance_after AS balance`,
+    [playerId, delta, kind, note],
+  );
+  return rows[0];
 }
 
 export const hashToken = (token) => createHash('sha256').update(token).digest('hex');

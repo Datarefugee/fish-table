@@ -9,7 +9,7 @@ import { HitRateMonitor } from './hitrate';
 import { Hud } from './hud';
 import { Projectile } from './projectile';
 import { ATLAS, buildAtlas, buildBackgroundTextures } from './textures';
-import { Wallet } from './wallet';
+import { Ticket, Wallet } from './wallet';
 
 /** Open the game with ?debug or #debug to show live hit rates. */
 const DEBUG = /[?&#]debug\b/.test(location.search + location.hash);
@@ -28,7 +28,6 @@ export class BootScene extends Phaser.Scene {
 export class GameScene extends Phaser.Scene {
   world!: World;
   gunner!: Gunner;
-  wallet!: Wallet;
   cannon!: Cannon;
   fish!: Fish[];
   projectiles!: Projectile[];
@@ -38,8 +37,8 @@ export class GameScene extends Phaser.Scene {
   private effects!: Effects;
   private crosshair!: Phaser.GameObjects.Image;
   private lastShotAt = -Infinity;
-  /** Bet paid for the shot in each slot. */
-  private readonly bets = new Map<ShotState, number>();
+  /** The paid shot in each slot. */
+  private readonly tickets = new Map<ShotState, Ticket>();
   /** Pointers whose current press began on the HUD; they never aim. */
   private readonly hudPointers = new Set<number>();
   /** Pointers holding the trigger, on the water or on the fire button. */
@@ -47,17 +46,19 @@ export class GameScene extends Phaser.Scene {
   /** Where an idle mouse points. Turns the barrel but does not move the crosshair. */
   private hoverAngle: number | null = null;
 
-  constructor() {
+  constructor(readonly wallet: Wallet) {
     super('game');
   }
 
   create(): void {
     this.world = new World({
       hit: (shot, fish, captured) => this.onHit(shot, fish, captured),
-      miss: (shot) => this.hitRate.record(shot.step, false),
+      miss: (shot) => {
+        this.hitRate.record(shot.step, false);
+        this.wallet.report(this.tickets.get(shot)!, null, false);
+      },
     });
     this.gunner = new Gunner(this.world);
-    this.wallet = new Wallet();
 
     this.background = new Background(this);
     // One sprite per world slot, all allocated up front; nothing is created during play.
@@ -107,10 +108,10 @@ export class GameScene extends Phaser.Scene {
     this.fire();
   }
 
-  /** One shot along the current aim. The bet is debited only if a projectile really leaves the barrel. */
+  /** One shot along the current aim. The server is asked to debit the bet only if a projectile really leaves the barrel. */
   private fire(): void {
     const now = performance.now();
-    if (now - this.lastShotAt < MIN_SHOT_INTERVAL || !this.wallet.canAfford) return;
+    if (now - this.lastShotAt < MIN_SHOT_INTERVAL || !this.wallet.canFire) return;
     const { gunner, world } = this;
     const slot = world.shots.findIndex((s) => !s.active);
     if (slot < 0 || !world.fire(gunner.step, gunner.angle)) return;
@@ -118,7 +119,7 @@ export class GameScene extends Phaser.Scene {
     this.lastShotAt = now;
     gunner.fired();
     const shot = world.shots[slot];
-    this.bets.set(shot, this.wallet.payForShot());
+    this.tickets.set(shot, this.wallet.payForShot());
     this.projectiles[slot].appear();
     this.cannon.kick(gunner.angle);
     this.effects.muzzle(shot.x, shot.y, gunner.step);
@@ -128,13 +129,13 @@ export class GameScene extends Phaser.Scene {
     const sprite = this.fish[this.world.fish.indexOf(fish)];
     this.hitRate.record(shot.step, true);
     this.effects.hit(shot.x, shot.y);
+    const ticket = this.tickets.get(shot)!;
+    this.wallet.report(ticket, fish.species.id, captured);
     if (!captured) {
       sprite.flashHit();
       return;
     }
-    const win = this.bets.get(shot)! * fish.species.multiplier;
-    this.wallet.credit(win);
-    this.effects.capture(sprite, win);
+    this.effects.capture(sprite, ticket.bet * fish.species.multiplier);
   }
 
   update(_time: number, delta: number): void {

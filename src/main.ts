@@ -1,6 +1,15 @@
 import Phaser from 'phaser';
+import { setToken } from './api';
 import { HEIGHT, WIDTH } from './config';
+import { signIn } from './login';
 import { BootScene, GameScene } from './scene';
+import { Wallet } from './wallet';
+
+const wallet = new Wallet(await signIn(), () => {
+  // The session expired or was ended elsewhere.
+  setToken('');
+  location.reload();
+});
 
 const game = new Phaser.Game({
   type: Phaser.AUTO,
@@ -14,7 +23,7 @@ const game = new Phaser.Game({
   audio: { noAudio: true },
   disableContextMenu: true,
   banner: false,
-  scene: [BootScene, GameScene],
+  scene: [new BootScene(), new GameScene(wallet)],
 });
 
 // Console access while developing.

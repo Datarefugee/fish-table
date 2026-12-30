@@ -1,46 +1,46 @@
--- All money is integer cents. Safe to run repeatedly. Needs Postgres 14+.
+-- A coins-only game: coins are free, whole numbers, and have no cash value.
+-- Safe to run repeatedly. Needs Postgres 14+.
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = 'ledger' AND column_name = 'delta_cents') THEN
+    RAISE EXCEPTION 'This database uses the old schema. Create a new, empty database for this version.';
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS players (
-  id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  username   text NOT NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  rail       text,
-  handle     text
+  id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  username      text NOT NULL,
+  password_hash text NOT NULL,
+  created_at    timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS players_username_key ON players (lower(username));
 
 CREATE TABLE IF NOT EXISTS sessions (
+  id         bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
   token      text PRIMARY KEY, -- SHA-256 of the token; the raw value is never stored
   player_id  bigint NOT NULL REFERENCES players (id),
   created_at timestamptz NOT NULL DEFAULT now(),
   last_seen  timestamptz NOT NULL DEFAULT now()
 );
 
--- A player's balance is balance_after_cents on their newest ledger row (0 if none).
+-- A player's balance is balance_after on their newest ledger row (0 if none).
 CREATE SEQUENCE IF NOT EXISTS ledger_id_seq;
 CREATE TABLE IF NOT EXISTS ledger (
-  id                  bigint PRIMARY KEY, -- assigned by ledger_before_insert
-  player_id           bigint NOT NULL REFERENCES players (id),
-  delta_cents         bigint NOT NULL CHECK (delta_cents <> 0),
-  balance_after_cents bigint NOT NULL CONSTRAINT ledger_balance_not_negative CHECK (balance_after_cents >= 0),
-  kind                text NOT NULL,
-  note                text,
-  admin_id            bigint,
-  created_at          timestamptz NOT NULL DEFAULT now()
+  id            bigint PRIMARY KEY, -- assigned by ledger_before_insert
+  player_id     bigint NOT NULL REFERENCES players (id),
+  delta         bigint NOT NULL CHECK (delta <> 0),
+  balance_after bigint NOT NULL CONSTRAINT ledger_balance_not_negative CHECK (balance_after >= 0),
+  kind          text NOT NULL CONSTRAINT ledger_kind_check CHECK (kind IN ('shot', 'win', 'adjust')),
+  note          text,
+  admin_id      bigint,
+  created_at    timestamptz NOT NULL DEFAULT now()
 );
--- Added separately so databases created before this rule get it too. Ledger rows
--- can't be edited, so any older row with another kind is left alone (NOT VALID).
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ledger_kind_check' AND conrelid = 'ledger'::regclass) THEN
-    ALTER TABLE ledger ADD CONSTRAINT ledger_kind_check
-      CHECK (kind IN ('shot', 'win', 'deposit', 'payout', 'adjust', 'reserve', 'release')) NOT VALID;
-  END IF;
-END $$;
 CREATE INDEX IF NOT EXISTS ledger_player_newest ON ledger (player_id, id DESC);
 
--- The database computes balance_after_cents itself, so the CHECK above holds
--- for every writer, whatever value they supply.
+-- The database computes balance_after itself, so the CHECK above holds for
+-- every writer, whatever value they supply.
 CREATE OR REPLACE FUNCTION ledger_before_insert() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   -- Higher levels could read a stale balance after waiting for the lock.
@@ -50,8 +50,8 @@ BEGIN
   PERFORM 1 FROM players WHERE id = NEW.player_id FOR UPDATE;
   -- Taken after the lock, so id order always matches balance order per player.
   NEW.id := nextval('ledger_id_seq');
-  NEW.balance_after_cents := NEW.delta_cents + coalesce(
-    (SELECT balance_after_cents FROM ledger WHERE player_id = NEW.player_id ORDER BY id DESC LIMIT 1), 0);
+  NEW.balance_after := NEW.delta + coalesce(
+    (SELECT balance_after FROM ledger WHERE player_id = NEW.player_id ORDER BY id DESC LIMIT 1), 0);
   RETURN NEW;
 END $$;
 CREATE OR REPLACE TRIGGER ledger_before_insert BEFORE INSERT ON ledger
@@ -67,20 +67,26 @@ CREATE OR REPLACE TRIGGER ledger_append_only BEFORE UPDATE OR DELETE OR TRUNCATE
 CREATE TABLE IF NOT EXISTS shots (
   id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   player_id  bigint NOT NULL REFERENCES players (id),
-  bet_cents  bigint NOT NULL CHECK (bet_cents > 0),
-  -- Outcome. Unknown when the shot is paid for; NULL while capture is client-side.
+  session_id bigint NOT NULL, -- sessions.id; not a foreign key, as sessions are deleted when they expire
+  bet        bigint NOT NULL CHECK (bet > 0),
+  -- Outcome, reported by the game once the shot lands. NULL hit = never reported.
   species    text,
   hit        boolean,
   captured   boolean,
-  created_at timestamptz NOT NULL DEFAULT now()
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT shots_outcome_check CHECK (
+    (hit IS NULL AND species IS NULL AND captured IS NULL)
+    OR (NOT hit AND species IS NULL AND NOT captured)
+    OR (hit AND species IS NOT NULL AND captured IS NOT NULL))
 );
 CREATE INDEX IF NOT EXISTS shots_player ON shots (player_id, id DESC);
+CREATE INDEX IF NOT EXISTS shots_session ON shots (session_id);
 
 -- The answer given to each Idempotency-Key, replayed for duplicates.
 CREATE TABLE IF NOT EXISTS shot_requests (
   player_id  bigint NOT NULL REFERENCES players (id),
   key        text NOT NULL,
-  bet_cents  bigint NOT NULL,
+  bet        bigint NOT NULL,
   status     integer NOT NULL,
   response   json NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),

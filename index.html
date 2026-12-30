@@ -10,10 +10,33 @@
       html, body { margin: 0; height: 100%; background: #020b1c; overflow: hidden; overscroll-behavior: none; }
       #game { position: fixed; inset: 0; height: 100dvh; }
       canvas { display: block; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+      #login { position: fixed; inset: 0; margin: auto; box-sizing: border-box; width: min(340px, calc(100% - 32px)); height: fit-content; padding: 24px;
+        display: grid; gap: 14px; border: 1px solid #7fd0f280; border-radius: 20px; background: #06203f; color: #e8faff; font: 16px system-ui, sans-serif; }
+      #login[hidden] { display: none; }
+      #login h1 { margin: 0; font-size: 26px; color: #ffd45e; }
+      #login p { margin: 0; color: #b5dcf0; }
+      #login label { display: grid; gap: 6px; }
+      #login input, #login button { box-sizing: border-box; width: 100%; min-height: 48px; border-radius: 12px; font: inherit; }
+      #login input { padding: 0 14px; border: 1px solid #7fd0f280; background: #020b1c; color: inherit; }
+      #login button { border: 1px solid #ffd45e; background: none; color: #ffd45e; font-weight: 700; cursor: pointer; }
+      #login button[value=login] { background: #ffd45e; color: #06203f; }
+      #login button:disabled { opacity: 0.5; }
+      #login :focus-visible { outline: 3px solid #7fd0f2; outline-offset: 2px; }
+      #login [role=alert] { color: #ffb4a8; }
+      #login [role=alert]:empty { display: none; }
     </style>
   </head>
   <body>
     <div id="game"></div>
+    <form id="login" hidden>
+      <h1>Fish Cannon</h1>
+      <p>New players start with 1,000 free coins. Coins are just for play.</p>
+      <label>Username <input name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" minlength="3" maxlength="32" pattern="[A-Za-z0-9_\-]+" title="Letters, numbers, - and _" required /></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" minlength="8" maxlength="200" required /></label>
+      <div role="alert"></div>
+      <button value="login">Log in</button>
+      <button value="signup">Create account</button>
+    </form>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
