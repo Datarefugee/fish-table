@@ -1,14 +1,14 @@
 /**
  * RTP simulator.
  *   npm run sim        checks the committed calibration, writes README, exits 1 on failure (part of `npm run build`)
- *   npm run calibrate  re-measures P_hit and hit shares, writes src/calibration.json, then checks as above
+ *   npm run calibrate  finds the norm that brings each bet step to RTP, writes src/calibration.json, then checks as above
  *   ... -- --batches N  longer run
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { isMainThread, parentPort, Worker } from 'node:worker_threads';
-import { CAPTURE_CHANCES, captureChances, Measured } from '../src/capture';
+import { Calibration, CAPTURE_CHANCES, captureChances } from '../src/capture';
 import { BET_STEPS, RTP, SPECIES, TIERS } from '../src/config';
 import { play, Player, PLAYERS, Result } from './play';
 
@@ -66,41 +66,53 @@ async function sessions(batches: number, seed: number, player: Player, chances: 
   return BET_STEPS.map((_, step) => flat.slice(step * batches, (step + 1) * batches));
 }
 
-const total = (rs: Result[]): Result => ({
-  shots: sum(rs.map((r) => r.shots)),
-  hits: SPECIES.map((_, i) => sum(rs.map((r) => r.hits[i]))),
-  captures: SPECIES.map((_, i) => sum(rs.map((r) => r.captures[i]))),
-});
+function total(rs: Result[]): Result {
+  const add = (key: Exclude<keyof Result, 'shots'>) => SPECIES.map((_, i) => sum(rs.map((r) => r[key][i])));
+  return {
+    shots: sum(rs.map((r) => r.shots)),
+    hits: add('hits'), rolls: add('rolls'), captures: add('captures'),
+    worn: add('worn'), wornHits: add('wornHits'),
+  };
+}
 
 /**
- * Return per shot fired, from the hits that really happened, each valued at its
+ * Return per shot fired, from the rolls that really happened, each valued at its
  * capture chance x multiplier. Same mean as counting payouts, without the noise of rare 150x wins.
  */
-const rtpOf = (r: Result, chance: readonly number[]) => sum(r.hits.map((h, i) => h * chance[i] * SPECIES[i].multiplier)) / r.shots;
+const returns = (r: Result, chance: readonly number[]) => r.rolls.map((n, i) => (n * chance[i] * SPECIES[i].multiplier) / r.shots);
+const rtpOf = (r: Result, chance: readonly number[]) => sum(returns(r, chance));
 const paidOf = (r: Result) => sum(r.captures.map((c, i) => c * SPECIES[i].multiplier)) / r.shots;
 
 async function calibrate(batches: number): Promise<number[][]> {
-  // Captures change which fish are on screen, which changes the hits. Repeat until settled.
-  let previous: Measured[] = [];
-  let measured: Measured[] = BET_STEPS.map(() => ({ hitRate: 0.95, hitShare: SPECIES.map((s) => s.weight / 100) }));
+  // Capture chances change which fish are on screen, which changes the hits. Repeat until settled.
+  let previous: Calibration[] = [];
+  let found: Calibration[] = BET_STEPS.map(() => ({ hitRate: 0, norm: 1, returnShare: [] }));
   for (let round = 0; round < ROUNDS; round++) {
-    const runs = await sessions(batches, CALIBRATE_SEED + round * 100_000, REFERENCE, measured.map(captureChances));
-    previous = measured;
-    measured = runs.map((rs) => {
+    const chances = found.map((f) => captureChances(f.norm));
+    const runs = await sessions(batches, CALIBRATE_SEED + round * 100_000, REFERENCE, chances);
+    previous = found;
+    found = runs.map((rs, step) => {
       const t = total(rs);
-      const hits = sum(t.hits);
-      return { hitRate: hits / t.shots, hitShare: t.hits.map((h) => h / hits) };
+      const rtp = rtpOf(t, chances[step]);
+      return {
+        hitRate: sum(t.hits) / t.shots,
+        norm: found[step].norm * (RTP / rtp),
+        returnShare: returns(t, chances[step]).map((v) => v / rtp),
+      };
     });
-    console.log(`calibration round ${round + 1}/${ROUNDS}: P_hit ${measured.map((m) => m.hitRate.toFixed(4)).join('  ')}`);
+    const list = (key: 'hitRate' | 'norm') => found.map((f) => f[key].toFixed(4)).join('  ');
+    console.log(`calibration round ${round + 1}/${ROUNDS}: P_hit ${list('hitRate')} | norm ${list('norm')}`);
   }
-  const moved = measured.map((m, i) => Math.abs(m.hitRate - previous[i].hitRate));
+  const moved = found.map((m, i) => Math.abs(m.hitRate - previous[i].hitRate));
   if (!moved.every((d) => d < SETTLED)) {
     throw new Error(`Calibration has not settled: hit rate moved ${moved.map((d) => d.toFixed(4)).join(', ')} between rounds ${ROUNDS - 1} and ${ROUNDS} (limit ${SETTLED}). calibration.json was not changed.`);
   }
-  const steps = measured.map((m) => ({ hitRate: +m.hitRate.toFixed(5), hitShare: m.hitShare.map((h) => +h.toFixed(5)) }));
+  const steps = found.map((f) => ({ hitRate: +f.hitRate.toFixed(5), norm: +f.norm.toFixed(5), returnShare: f.returnShare.map((v) => +v.toFixed(5)) }));
   writeFileSync('src/calibration.json', JSON.stringify({ steps }, null, 2) + '\n');
-  return steps.map(captureChances);
+  return steps.map((s) => captureChances(s.norm));
 }
+
+const pct = (v: number, d = 1) => `${(v * 100).toFixed(d)}%`;
 
 async function main(): Promise<void> {
   const at = process.argv.indexOf('--batches');
@@ -126,10 +138,12 @@ async function main(): Promise<void> {
   for (const player of Object.keys(PLAYERS) as Player[]) {
     if (player === REFERENCE || player === CEILING_PLAYER) continue;
     const rs = await sessions(4, STYLE_SEED, player, chances);
-    styles.push([player, ...rs.map((r, step) => rtpOf(total(r), chances[step]).toFixed(3))]);
+    styles.push([player, ...rs.map((r, step) => {
+      const t = total(r);
+      return `${rtpOf(t, chances[step]).toFixed(3)} (${pct(sum(t.hits) / t.shots, 0)})`;
+    })]);
   }
 
-  const pct = (v: number, d = 1) => `${(v * 100).toFixed(d)}%`;
   const names = SPECIES.map((s) => `${s.id} x${s.multiplier}`);
   const report = [
     table(['Bet', 'Shots/sec', 'RTP per shot fired', 'Std. error', 'RTP per hit', 'Hit rate', 'Shots per capture', 'Paid out by the rolls', 'Result'],
@@ -138,11 +152,18 @@ async function main(): Promise<void> {
     `\n"${CEILING_PLAYER}" must return between ${FLOOR.toFixed(4)} and ${CEILING}:\n`,
     table(['Bet', 'RTP per shot fired', 'Std. error', 'Hit rate', 'Allowed', 'Paid out by the rolls', 'Result'],
       ceiling.map((r, i) => [BET_STEPS[i], `**${r.rtp.toFixed(4)}**`, r.se.toFixed(4), pct(r.hitRate), `${FLOOR.toFixed(4)} to ${CEILING}`, `${r.paid.toFixed(3)} ± ${r.paidSe.toFixed(3)}`, r.pass ? 'PASS' : '**FAIL**'])),
-    '\nCapture rate per hit:\n',
-    table(['Bet', ...names], rows.map((r, i) => [BET_STEPS[i], ...r.t.captures.map((c, s) => pct(c / r.t.hits[s], 2))])),
-    '\nMean shots to capture (misses included):\n',
+    '\nHits to bring a fish to zero HP, measured on every fish that got there:\n',
+    table(['Bet', ...names], [
+      ['HP', ...SPECIES.map((s) => s.hp)],
+      ...rows.map((r, i) => [BET_STEPS[i], ...r.t.wornHits.map((h, s) => (h / r.t.worn[s]).toFixed(2))]),
+    ]),
+    '\nCapture chance per roll, once at zero HP:\n',
+    table(['Bet', ...names], chances.map((c, i) => [BET_STEPS[i], ...c.map((p) => pct(p, 2))])),
+    '\nAverage hits to capture a fish fought to the end (HP + 1 / chance):\n',
+    table(['Bet', ...names], chances.map((c, i) => [BET_STEPS[i], ...c.map((p, s) => (SPECIES[s].hp + 1 / p).toFixed(1))])),
+    '\nShots spent per capture, counting misses and fish that got away:\n',
     table(['Bet', ...names], rows.map((r, i) => [BET_STEPS[i], ...r.t.captures.map((c, s) => (r.t.hits[s] / c / r.hitRate).toFixed(1))])),
-    '\nRTP per shot fired for other ways of playing (information only, not part of the check):\n',
+    '\nRTP per shot fired for other ways of playing (hit rate in brackets; information only, not part of the check):\n',
     table(['Style', ...BET_STEPS.map((b) => `Bet ${b}`)], styles),
   ].join('\n');
 

@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { HEIGHT, Species, WIDTH } from './config';
+import { FishState } from './core';
 import { Fish } from './fish';
 import { ATLAS } from './textures';
 
@@ -70,6 +71,26 @@ class FloatingText extends Phaser.GameObjects.Text {
     }
     this.y = this.startY - TEXT_RISE * (1 - (1 - k) * (1 - k));
     this.setAlpha(Math.min(1, (1 - k) * 2.5));
+  }
+}
+
+/** "3 hits" above the fish nearest the crosshair, or "CATCH ROLL" once it is worn out. */
+export class HitsLeft extends Phaser.GameObjects.Text {
+  constructor(scene: Phaser.Scene) {
+    super(scene, 0, 0, '', {
+      fontFamily: 'system-ui, sans-serif', fontStyle: 'bold', fontSize: '26px', stroke: '#03142b', strokeThickness: 7,
+    });
+    this.setOrigin(0.5).setDepth(37);
+  }
+
+  show(fish: FishState | null): void {
+    this.setVisible(fish !== null);
+    if (!fish) return;
+    const { hp, species: { size: [w, h] }, angle } = fish;
+    this.setText(hp ? `${hp} ${hp === 1 ? 'hit' : 'hits'}` : 'CATCH ROLL').setColor(hp ? '#ffffff' : '#ffd45e');
+    const above = Math.hypot(w * Math.sin(angle), h * Math.cos(angle)) / 2 + 20;
+    const half = this.width / 2 + 6;
+    this.setPosition(Phaser.Math.Clamp(fish.x, half, WIDTH - half), fish.y - above < 110 ? fish.y + above : fish.y - above);
   }
 }
 

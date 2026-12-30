@@ -11,13 +11,16 @@ It needs Node 22+ and an empty Postgres (14+) database:
 
 ## Capture model
 
-Fish have no health. Every hit is one roll:
+Each species has fixed HP: minnow 1, clownfish 2, puffer 4, turtle 8, shark 18, dragon 40. Every shot that lands takes exactly 1 HP, at every bet. The bet only scales the win. Once a fish is at zero HP, each further hit is one capture roll:
 
-    p_capture = (RTP × rtpBias × norm) / (P_hit × multiplier), at most 1
+    p = RTP × rtpBias × norm / (multiplier − RTP × rtpBias × norm × HP), at most 1
 
-- `P_hit` is the share of shots fired that hit any fish, measured by the simulator for each bet step.
-- `norm` makes `rtpBias` average 1 across the fish that shots actually hit, so the total comes out at RTP.
-- Both measurements live in `src/calibration.json`. After changing fish, cannon, spawn or multiplier settings, run `npm run calibrate`.
+- A failed roll leaves the fish at zero HP, so the next hit rolls again. That is what the formula assumes: a capture takes HP + 1/p hits on average, so a fish fought to the end returns RTP × rtpBias × norm per hit.
+- `norm` is one number per bet step, found by the simulator. It makes up for shots that earn nothing: misses, and hits on fish that then swim away. The return over all shots fired then comes out at RTP.
+- Because of `norm`, the chance per roll differs a little between bets. HP never does.
+- `norm` lives in `src/calibration.json`. After changing fish, cannon, spawn or multiplier settings, run `npm run calibrate`.
+
+The game shows the hits left on the locked fish, or else the one nearest the crosshair. Fish redden as they lose HP, and pulse gold at zero.
 
 `npm run calibrate` stops without saving if any hit rate moved 0.005 or more between its last two rounds.
 
@@ -27,7 +30,7 @@ The simulator runs the same rules code as the game, collisions included (`World.
 
 The game logs its real hit rate per bet step to the console every 60 seconds, and warns when a step with at least 500 finished shots is more than 2 points away from `src/calibration.json`. Open the game with `?debug` or `#debug` to see it on screen. Styles that miss more often, such as auto-fire without lock at bet 20, can set off the warning too.
 
-"RTP per shot fired" values each simulated hit at its capture chance × multiplier. "Paid out by the rolls" adds up the actual random wins; it has the same average but is much noisier because of the rare x150.
+"RTP per shot fired" values each simulated roll at its capture chance × multiplier. "Paid out by the rolls" adds up the actual random wins; it has the same average but is much noisier because of the rare x150.
 
 ## Server
 
@@ -50,7 +53,7 @@ The game logs its real hit rate per bet step to the console every 60 seconds, an
 
 ### Session report
 
-One row per login: shots, hit rate against the calibrated one, measured return against 0.95, and how far ordinary luck can move the return. A session is flagged when its return is more than 4 times that above 0.95, or its hit rate is more than 5 points off. Below 500 shots it only says "too few shots".
+One row per login: shots, hit rate against the calibrated one, measured return against 0.95, and how far ordinary luck can move the return. A session is flagged when its return is more than 4 times that above 0.95, or its hit rate is more than 5 points above the calibrated one. Below 500 shots it only says "too few shots".
 
 Captures are decided in the browser, and the server believes what it is told. The report can show a cheat afterwards; it cannot stop one.
 
@@ -63,47 +66,69 @@ Target 0.95 ±1% (0.9405 to 0.9595). 640,000 shots per bet step.
 
 | Bet | Shots/sec | RTP per shot fired | Std. error | RTP per hit | Hit rate | Shots per capture | Paid out by the rolls | Result |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 8 | **0.9503** | 0.0003 | 0.9539 | 99.6% | 7.7 | 0.954 ± 0.006 | PASS |
-| 2 | 9 | **0.9494** | 0.0004 | 0.9551 | 99.4% | 7.9 | 0.947 ± 0.006 | PASS |
-| 5 | 10 | **0.9487** | 0.0004 | 0.9576 | 99.1% | 8.1 | 0.966 ± 0.006 | PASS |
-| 10 | 11 | **0.9499** | 0.0007 | 0.9622 | 98.7% | 8.3 | 0.957 ± 0.006 | PASS |
-| 20 | 12 | **0.9513** | 0.0008 | 0.9700 | 98.1% | 8.4 | 0.954 ± 0.006 | PASS |
+| 1 | 8 | **0.9525** | 0.0022 | 1.0147 | 93.9% | 7.4 | 0.952 ± 0.005 | PASS |
+| 2 | 9 | **0.9517** | 0.0026 | 1.0240 | 92.9% | 7.6 | 0.961 ± 0.006 | PASS |
+| 5 | 10 | **0.9520** | 0.0019 | 0.9896 | 96.2% | 7.8 | 0.949 ± 0.006 | PASS |
+| 10 | 11 | **0.9505** | 0.0016 | 0.9946 | 95.6% | 8.1 | 0.945 ± 0.006 | PASS |
+| 20 | 12 | **0.9458** | 0.0026 | 0.9737 | 97.1% | 8.3 | 0.949 ± 0.006 | PASS |
 
 "lock, minnows only" must return between 0.9405 and 0.98:
 
 | Bet | RTP per shot fired | Std. error | Hit rate | Allowed | Paid out by the rolls | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | **0.9508** | 0.0004 | 99.6% | 0.9405 to 0.98 | 0.945 ± 0.006 | PASS |
-| 2 | **0.9497** | 0.0004 | 99.4% | 0.9405 to 0.98 | 0.949 ± 0.006 | PASS |
-| 5 | **0.9510** | 0.0004 | 99.2% | 0.9405 to 0.98 | 0.952 ± 0.006 | PASS |
-| 10 | **0.9521** | 0.0005 | 98.9% | 0.9405 to 0.98 | 0.947 ± 0.006 | PASS |
-| 20 | **0.9560** | 0.0005 | 98.5% | 0.9405 to 0.98 | 0.949 ± 0.006 | PASS |
+| 1 | **0.9112** | 0.0024 | 93.3% | 0.9405 to 0.98 | 0.911 ± 0.005 | **FAIL** |
+| 2 | **0.9164** | 0.0028 | 92.4% | 0.9405 to 0.98 | 0.915 ± 0.006 | **FAIL** |
+| 5 | **0.9260** | 0.0026 | 96.5% | 0.9405 to 0.98 | 0.924 ± 0.006 | **FAIL** |
+| 10 | **0.9210** | 0.0021 | 95.9% | 0.9405 to 0.98 | 0.921 ± 0.006 | **FAIL** |
+| 20 | **0.9268** | 0.0029 | 97.9% | 0.9405 to 0.98 | 0.923 ± 0.006 | **FAIL** |
 
-Capture rate per hit:
-
-| Bet | minnow x3 | clownfish x5 | puffer x10 | turtle x20 | shark x50 | dragon x150 |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | 34.26% | 19.75% | 9.74% | 4.57% | 1.82% | 0.60% |
-| 2 | 34.25% | 19.91% | 9.88% | 4.68% | 1.81% | 0.51% |
-| 5 | 34.70% | 20.15% | 9.74% | 4.82% | 1.87% | 0.60% |
-| 10 | 34.68% | 20.25% | 9.66% | 4.75% | 1.88% | 0.58% |
-| 20 | 35.08% | 20.31% | 9.89% | 4.75% | 1.83% | 0.59% |
-
-Mean shots to capture (misses included):
+Hits to bring a fish to zero HP, measured on every fish that got there:
 
 | Bet | minnow x3 | clownfish x5 | puffer x10 | turtle x20 | shark x50 | dragon x150 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 2.9 | 5.1 | 10.3 | 22.0 | 55.2 | 167.8 |
-| 2 | 2.9 | 5.1 | 10.2 | 21.5 | 55.7 | 199.0 |
-| 5 | 2.9 | 5.0 | 10.4 | 21.0 | 54.1 | 169.1 |
-| 10 | 2.9 | 5.0 | 10.5 | 21.3 | 53.8 | 174.6 |
-| 20 | 2.9 | 5.0 | 10.3 | 21.5 | 55.6 | 172.7 |
+| HP | 1 | 2 | 4 | 8 | 18 | 40 |
+| 1 | 1.00 | 2.00 | 4.00 | 8.00 | 18.00 | 40.00 |
+| 2 | 1.00 | 2.00 | 4.00 | 8.00 | 18.00 | 40.00 |
+| 5 | 1.00 | 2.00 | 4.00 | 8.00 | 18.00 | 40.00 |
+| 10 | 1.00 | 2.00 | 4.00 | 8.00 | 18.00 | 40.00 |
+| 20 | 1.00 | 2.00 | 4.00 | 8.00 | 18.00 | 40.00 |
 
-RTP per shot fired for other ways of playing (information only, not part of the check):
+Capture chance per roll, once at zero HP:
+
+| Bet | minnow x3 | clownfish x5 | puffer x10 | turtle x20 | shark x50 | dragon x150 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 85.78% | 58.32% | 27.38% | 12.86% | 4.24% | 1.05% |
+| 2 | 82.54% | 55.77% | 26.22% | 12.33% | 4.09% | 1.02% |
+| 5 | 74.01% | 49.20% | 23.22% | 10.96% | 3.68% | 0.94% |
+| 10 | 71.52% | 47.32% | 22.35% | 10.56% | 3.56% | 0.91% |
+| 20 | 67.02% | 43.97% | 20.81% | 9.85% | 3.35% | 0.87% |
+
+Average hits to capture a fish fought to the end (HP + 1 / chance):
+
+| Bet | minnow x3 | clownfish x5 | puffer x10 | turtle x20 | shark x50 | dragon x150 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 2.2 | 3.7 | 7.7 | 15.8 | 41.6 | 135.0 |
+| 2 | 2.2 | 3.8 | 7.8 | 16.1 | 42.5 | 137.9 |
+| 5 | 2.4 | 4.0 | 8.3 | 17.1 | 45.1 | 146.6 |
+| 10 | 2.4 | 4.1 | 8.5 | 17.5 | 46.1 | 149.5 |
+| 20 | 2.5 | 4.3 | 8.8 | 18.2 | 47.9 | 155.4 |
+
+Shots spent per capture, counting misses and fish that got away:
+
+| Bet | minnow x3 | clownfish x5 | puffer x10 | turtle x20 | shark x50 | dragon x150 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 2.4 | 4.2 | 9.0 | 20.1 | 87.6 | 373.8 |
+| 2 | 2.5 | 4.3 | 9.1 | 20.1 | 76.4 | 299.9 |
+| 5 | 2.5 | 4.4 | 9.3 | 20.0 | 74.4 | 302.3 |
+| 10 | 2.6 | 4.5 | 9.4 | 20.1 | 71.3 | 276.1 |
+| 20 | 2.6 | 4.6 | 9.4 | 20.3 | 66.6 | 250.4 |
+
+RTP per shot fired for other ways of playing (hit rate in brackets; information only, not part of the check):
 
 | Style | Bet 1 | Bet 2 | Bet 5 | Bet 10 | Bet 20 |
 | --- | --- | --- | --- | --- | --- |
-| auto-fire, no lock | 0.939 | 0.935 | 0.929 | 0.922 | 0.922 |
-| aiming by hand | 0.950 | 0.949 | 0.950 | 0.949 | 0.951 |
-| lock, biggest fish only | 0.935 | 0.938 | 0.940 | 0.941 | 0.944 |
+| auto-fire, no lock | 0.801 (84%) | 0.795 (82%) | 0.864 (91%) | 0.855 (90%) | 0.904 (94%) |
+| aiming by hand | 0.892 (93%) | 0.896 (93%) | 0.930 (97%) | 0.922 (96%) | 0.923 (97%) |
+| lock, biggest fish only | 1.031 (97%) | 1.030 (96%) | 0.996 (98%) | 1.004 (97%) | 0.971 (97%) |
+| minnows only, clear shots only | 0.730 (82%) | 0.708 (80%) | 0.752 (92%) | 0.740 (92%) | 0.751 (97%) |
 <!-- sim:end -->

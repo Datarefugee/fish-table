@@ -4,22 +4,39 @@ import { FishState } from './core';
 import { ATLAS } from './textures';
 
 const FLASH_TIME = 0.08;
+const HEALTHY = Phaser.Display.Color.ValueToColor(0xffffff);
+const WORN = Phaser.Display.Color.ValueToColor(0xb0505c);
+const GOLD = Phaser.Display.Color.ValueToColor(0xffc933);
+const PULSE_RATE = 2.2; // per second
 
-/** Draws one fish slot of the world. */
+const mix = (a: Phaser.Display.Color, b: Phaser.Display.Color, t: number) => {
+  const c = Phaser.Display.Color.Interpolate.ColorWithColor(a, b, 100, Math.round(t * 100));
+  return Phaser.Display.Color.GetColor(c.r, c.g, c.b);
+};
+
+/**
+ * Draws one fish slot of the world. Fish redden as they lose HP. At zero they
+ * pulse gold over a glow: from then on every hit is a capture roll.
+ */
 export class Fish extends Phaser.GameObjects.Sprite {
   private serial = 0;
   private swim = 0;
   private flash = 0;
+  private pulse = 0;
+  private readonly glow: Phaser.GameObjects.Image;
 
   constructor(scene: Phaser.Scene, readonly slot: FishState) {
     super(scene, 0, 0, ATLAS, 'minnow0');
     this.setActive(false).setVisible(false);
+    this.glow = scene.add.image(0, 0, ATLAS, 'glow').setTint(0xffc933).setVisible(false);
   }
 
   /** Matches the sprite to its slot. Call every frame after the world has moved. */
   sync(dt: number): void {
     const s = this.slot;
     this.setActive(s.active).setVisible(s.active);
+    const final = s.active && s.hp === 0;
+    this.glow.setVisible(final);
     if (!s.active) return;
     if (s.serial !== this.serial) this.appear();
 
@@ -27,10 +44,16 @@ export class Fish extends Phaser.GameObjects.Sprite {
     this.rotation = s.angle;
     this.swim = (this.swim + s.species.swimRate * dt) % 1;
     this.setFrame(`${s.species.id}${Math.floor(this.swim * SWIM_FRAMES)}`, false, false);
-    if (this.flash > 0) {
-      this.flash -= dt;
-      if (this.flash <= 0) this.clearTint();
+    this.pulse = (this.pulse + dt * PULSE_RATE) % 1;
+    const beat = 0.5 - 0.5 * Math.cos(this.pulse * Math.PI * 2);
+    if (final) {
+      const [w, h] = s.species.size;
+      this.glow.setPosition(s.x, s.y).setRotation(s.angle).setAlpha(0.45 + 0.5 * beat)
+        .setDisplaySize(w * (1.5 + 0.2 * beat), h * (1.9 + 0.3 * beat));
     }
+    this.flash -= dt;
+    if (this.flash > 0) this.setTintFill(0xffffff);
+    else this.setTint(final ? mix(HEALTHY, GOLD, 0.35 + 0.65 * beat) : mix(HEALTHY, WORN, 1 - s.hp / s.species.hp));
   }
 
   private appear(): void {
@@ -39,15 +62,14 @@ export class Fish extends Phaser.GameObjects.Sprite {
     this.flash = 0;
     this.swim = Math.random();
     this.setFrame(`${species.id}0`);
-    this.clearTint();
     // Art faces right: mirror vertically when heading left so it never swims upside down.
     this.setFlipY(dir < 0);
     // Smaller species draw on top so big ones don't hide them.
     this.setDepth(20 - SPECIES.indexOf(species));
+    this.glow.setDepth(this.depth - 0.5);
   }
 
   flashHit(): void {
     this.flash = FLASH_TIME;
-    this.setTintFill(0xffffff);
   }
 }

@@ -4,7 +4,7 @@ import { Cannon } from './cannon';
 import { MIN_SHOT_INTERVAL } from './config';
 import { aimAngle, FishState, Gunner, ShotState, World } from './core';
 import { Fish } from './fish';
-import { Effects } from './fx';
+import { Effects, HitsLeft } from './fx';
 import { HitRateMonitor } from './hitrate';
 import { Hud } from './hud';
 import { Projectile } from './projectile';
@@ -36,6 +36,7 @@ export class GameScene extends Phaser.Scene {
   private background!: Background;
   private effects!: Effects;
   private crosshair!: Phaser.GameObjects.Image;
+  private hitsLeft!: HitsLeft;
   private lastShotAt = -Infinity;
   /** The paid shot in each slot. */
   private readonly tickets = new Map<ShotState, Ticket>();
@@ -68,6 +69,7 @@ export class GameScene extends Phaser.Scene {
     this.effects = new Effects(this);
     this.cannon = new Cannon(this);
     this.crosshair = this.add.image(0, 0, ATLAS, 'crosshair').setDepth(36);
+    this.hitsLeft = this.add.existing(new HitsLeft(this));
     this.hud = new Hud(this, this.wallet, this.gunner, {
       trigger: (pointer) => this.pullTrigger(pointer),
       betChanged: () => {
@@ -156,6 +158,8 @@ export class GameScene extends Phaser.Scene {
     this.crosshair.setPosition(target?.x ?? gunner.x, target?.y ?? gunner.y)
       .setTint(target ? 0xff5a4a : 0xffffff).setAlpha(target ? 0.95 : 0.5);
     this.crosshair.rotation = target ? this.crosshair.rotation + dt * 1.5 : 0;
+
+    this.hitsLeft.show(gunner.focus);
 
     this.background.update(dt);
     this.cannon.update(dt, gunner.held || gunner.auto || target || this.hoverAngle === null ? gunner.angle : this.hoverAngle);

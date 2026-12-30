@@ -9,12 +9,13 @@ const TARGET = 0.95;
 /** Too few shots say nothing: one lucky dragon swings the return a long way. */
 const MIN_SHOTS = 500;
 const LIMIT_SE = 4;
+/** Only too high is odd: honest players who aim loosely hit far less than the calibrated player. */
 const MAX_HIT_RATE_DIFF = 0.05;
 
 const calibration = JSON.parse(readFileSync(new URL('../src/calibration.json', import.meta.url), 'utf8')).steps;
 const prizes = Object.values(MULTIPLIERS);
 /** Per shot, in bets: how widely honest results scatter around TARGET. */
-const variance = calibration.map(({ hitShare }) => TARGET * hitShare.reduce((v, h, i) => v + h * prizes[i], 0) - TARGET ** 2);
+const variance = calibration.map(({ returnShare }) => TARGET * returnShare.reduce((v, h, i) => v + h * prizes[i], 0) - TARGET ** 2);
 
 export async function sessionReport(pool, username = null) {
   const perStep = BET_STEPS.map((_, i) => `count(*) FILTER (WHERE hit IS NOT NULL AND bet = $${i + 2}) AS n${i}`).join(', ');
@@ -44,7 +45,7 @@ export async function sessionReport(pool, username = null) {
     const luck = Math.sqrt(n.reduce((v, k, i) => v + k * BET_STEPS[i] ** 2 * variance[i], 0)) / r.staked;
     const odd = [
       difference > LIMIT_SE * luck && 'return too high',
-      Math.abs(hitRate - expectedHitRate) > MAX_HIT_RATE_DIFF && 'unusual hit rate',
+      hitRate - expectedHitRate > MAX_HIT_RATE_DIFF && 'hit rate too high',
     ].filter(Boolean);
     return { ...base, hitRate, expectedHitRate, measuredReturn, difference, luck, check: reported < MIN_SHOTS ? 'too few shots' : odd.join(', ') || 'ok' };
   });

@@ -4,7 +4,7 @@
  */
 import { CAPTURE_CHANCES } from './capture';
 import {
-  CANNON_X, CANNON_Y, FISH_POOL, HEIGHT, INITIAL_FISH, MAX_BOUNCES, pickSpecies, PROJECTILE_POOL,
+  CANNON_X, CANNON_Y, FISH_POOL, HEIGHT, INITIAL_FISH, pickSpecies, PROJECTILE_POOL,
   SPAWN_INTERVAL, SPECIES, Species, TIERS, WIDTH,
 } from './config';
 
@@ -28,6 +28,8 @@ export class FishState {
   y = 0;
   angle = 0;
   dir: 1 | -1 = 1;
+  /** Shots taken since spawning, rolls included. */
+  hits = 0;
 
   private speed = 0;
   private travelled = 0;
@@ -45,6 +47,7 @@ export class FishState {
     this.index = SPECIES.indexOf(species);
     this.speed = species.speed[0] + (species.speed[1] - species.speed[0]) * rng();
     this.dir = rng() < 0.5 ? 1 : -1;
+    this.hits = 0;
     this.travelled = 0;
     this.segment = 0;
     this.buildPath(rng);
@@ -93,6 +96,11 @@ export class FishState {
       const a = Math.max(0, k - 1), b = Math.min(SAMPLES, k + 1);
       pa[k] = Math.atan2(py[b] - py[a], px[b] - px[a]);
     }
+  }
+
+  /** Hits left before the next one is a capture roll. */
+  get hp(): number {
+    return Math.max(0, this.species.hp - this.hits);
   }
 
   private moveTo(distance: number): void {
@@ -172,7 +180,7 @@ export class ShotState {
     this.x += dx * t;
     this.y += dy * t;
     if (t < 1) {
-      if (this.bounces === MAX_BOUNCES) {
+      if (this.bounces === TIERS[this.step].bounces) {
         this.active = false;
         return;
       }
@@ -213,8 +221,8 @@ export class ShotState {
 }
 
 export interface WorldEvents {
-  /** A shot reached a fish and was used up. `captured` is the result of the roll. */
-  hit?(shot: ShotState, fish: FishState, captured: boolean): void;
+  /** A shot reached a fish and was used up. `rolled` is false while the hit only took HP. */
+  hit?(shot: ShotState, fish: FishState, captured: boolean, rolled: boolean): void;
   /** A shot used all its bounces without hitting anything. */
   miss?(shot: ShotState): void;
 }
@@ -255,9 +263,11 @@ export class World {
       const fish = shot.target;
       if (fish?.active) {
         shot.active = false;
-        const captured = this.rng() < this.chances[shot.step][fish.index];
+        const rolled = fish.hp === 0;
+        const captured = rolled && this.rng() < this.chances[shot.step][fish.index];
+        fish.hits++;
         if (captured) fish.active = false;
-        this.events.hit?.(shot, fish, captured);
+        this.events.hit?.(shot, fish, captured, rolled);
       }
       shot.clearContact();
     }
@@ -317,20 +327,31 @@ export class Gunner {
     this.track();
   }
 
+  /** The fish the player is looking at: the locked one, or else the nearest to the crosshair. */
+  get focus(): FishState | null {
+    return this.target ?? this.nearest();
+  }
+
+  private nearest(): FishState | null {
+    let found: FishState | null = null;
+    let best = Infinity;
+    for (const f of this.world.fish) {
+      if (!f.active || !f.onScreen) continue;
+      const d = (f.x - this.x) ** 2 + (f.y - this.y) ** 2;
+      if (d < best) {
+        best = d;
+        found = f;
+      }
+    }
+    return found;
+  }
+
   private track(): void {
     const t = this.target;
     if (t && !(t.active && t.serial === this.targetSerial && t.onScreen)) this.target = null;
     if (this.lockOn && !this.target) {
-      let best = Infinity;
-      for (const f of this.world.fish) {
-        if (!f.active || !f.onScreen) continue;
-        const d = (f.x - this.x) ** 2 + (f.y - this.y) ** 2;
-        if (d < best) {
-          best = d;
-          this.target = f;
-          this.targetSerial = f.serial;
-        }
-      }
+      this.target = this.nearest();
+      if (this.target) this.targetSerial = this.target.serial;
     }
     if (this.target) {
       // Lead the target by the shot's flight time.
