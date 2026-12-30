@@ -20,7 +20,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS players_username_key ON players (lower(usernam
 
 CREATE TABLE IF NOT EXISTS sessions (
   id         bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
-  token      text PRIMARY KEY, -- SHA-256 of the token; the raw value is never stored
+  token      text PRIMARY KEY, -- SHA-256 of the token, keyed with SESSION_SECRET if set; the raw value is never stored
   player_id  bigint NOT NULL REFERENCES players (id),
   created_at timestamptz NOT NULL DEFAULT now(),
   last_seen  timestamptz NOT NULL DEFAULT now()

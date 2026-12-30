@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
 
@@ -64,7 +64,10 @@ export async function addToLedger(db, playerId, delta, kind, note) {
   return rows[0];
 }
 
-export const hashToken = (token) => createHash('sha256').update(token).digest('hex');
+// With SESSION_SECRET set, a copy of the database alone cannot be used to check or
+// forge a token, and changing the secret logs everyone out. index.js insists on it in production.
+const SECRET = process.env.SESSION_SECRET;
+export const hashToken = (token) => (SECRET ? createHmac('sha256', SECRET) : createHash('sha256')).update(token).digest('hex');
 
 /** Returns the raw token. Only its hash is stored, so it cannot be recovered later. */
 export async function createSession(db, playerId) {
