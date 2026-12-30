@@ -1,4 +1,4 @@
-# Reef Rush
+# Coral Kaboom
 
 A coins-only arcade game. Every player starts with 1,000 free coins. Coins have no cash value: they can't be bought, sold or cashed out.
 
