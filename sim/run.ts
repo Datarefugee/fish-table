@@ -15,9 +15,10 @@ import { play, Player, PLAYERS, Result } from './play';
 const TOLERANCE = 0.01; // relative: 0.9405 to 0.9595
 const BATCH_SHOTS = 40_000;
 const REFERENCE: Player = 'auto-fire + target lock';
-/** Playing only for the best-paid-back fish must still never return more than this. */
+/** Going only for minnows, the most generously biased fish: from the usual lower bound up to this ceiling. */
 const CEILING_PLAYER: Player = 'lock, minnows only';
 const CEILING = 0.98;
+const FLOOR = RTP * (1 - TOLERANCE);
 const ROUNDS = 5;
 /** Largest hit-rate change allowed between the last two calibration rounds. */
 const SETTLED = 0.005;
@@ -119,7 +120,7 @@ async function main(): Promise<void> {
     return { t, rtp, se, hitRate, paid, paidSe, rollsOk: Math.abs(paid - rtp) < 4 * paidSe };
   });
   const rows = (await measure(REFERENCE, CHECK_SEED)).map((r) => ({ ...r, pass: Math.abs(r.rtp / RTP - 1) <= TOLERANCE && r.rollsOk }));
-  const ceiling = (await measure(CEILING_PLAYER, CEILING_SEED)).map((r) => ({ ...r, pass: r.rtp <= CEILING && r.rollsOk }));
+  const ceiling = (await measure(CEILING_PLAYER, CEILING_SEED)).map((r) => ({ ...r, pass: r.rtp >= FLOOR && r.rtp <= CEILING && r.rollsOk }));
 
   const styles: string[][] = [];
   for (const player of Object.keys(PLAYERS) as Player[]) {
@@ -134,9 +135,9 @@ async function main(): Promise<void> {
     table(['Bet', 'Shots/sec', 'RTP per shot fired', 'Std. error', 'RTP per hit', 'Hit rate', 'Shots per capture', 'Paid out by the rolls', 'Result'],
       rows.map((r, i) => [BET_STEPS[i], TIERS[i].cadence, `**${r.rtp.toFixed(4)}**`, r.se.toFixed(4), (r.rtp / r.hitRate).toFixed(4), pct(r.hitRate),
         (r.t.shots / sum(r.t.captures)).toFixed(1), `${r.paid.toFixed(3)} ± ${r.paidSe.toFixed(3)}`, r.pass ? 'PASS' : '**FAIL**'])),
-    `\n"${CEILING_PLAYER}" must not return more than ${CEILING}:\n`,
-    table(['Bet', 'RTP per shot fired', 'Std. error', 'Hit rate', 'Ceiling', 'Paid out by the rolls', 'Result'],
-      ceiling.map((r, i) => [BET_STEPS[i], `**${r.rtp.toFixed(4)}**`, r.se.toFixed(4), pct(r.hitRate), CEILING.toFixed(2), `${r.paid.toFixed(3)} ± ${r.paidSe.toFixed(3)}`, r.pass ? 'PASS' : '**FAIL**'])),
+    `\n"${CEILING_PLAYER}" must return between ${FLOOR.toFixed(4)} and ${CEILING}:\n`,
+    table(['Bet', 'RTP per shot fired', 'Std. error', 'Hit rate', 'Allowed', 'Paid out by the rolls', 'Result'],
+      ceiling.map((r, i) => [BET_STEPS[i], `**${r.rtp.toFixed(4)}**`, r.se.toFixed(4), pct(r.hitRate), `${FLOOR.toFixed(4)} to ${CEILING}`, `${r.paid.toFixed(3)} ± ${r.paidSe.toFixed(3)}`, r.pass ? 'PASS' : '**FAIL**'])),
     '\nCapture rate per hit:\n',
     table(['Bet', ...names], rows.map((r, i) => [BET_STEPS[i], ...r.t.captures.map((c, s) => pct(c / r.t.hits[s], 2))])),
     '\nMean shots to capture (misses included):\n',
