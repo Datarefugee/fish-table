@@ -33,12 +33,22 @@ CREATE TABLE IF NOT EXISTS ledger (
   player_id     bigint NOT NULL REFERENCES players (id),
   delta         bigint NOT NULL CHECK (delta <> 0),
   balance_after bigint NOT NULL CONSTRAINT ledger_balance_not_negative CHECK (balance_after >= 0),
-  kind          text NOT NULL CONSTRAINT ledger_kind_check CHECK (kind IN ('shot', 'win', 'adjust')),
+  kind          text NOT NULL CONSTRAINT ledger_kind_check CHECK (kind IN ('shot', 'win', 'adjust', 'daily')),
   note          text,
   admin_id      bigint,
   created_at    timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS ledger_player_newest ON ledger (player_id, id DESC);
+-- Databases made before daily coins have the shorter list of kinds. Replaced once, not on every boot.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'ledger'::regclass AND conname = 'ledger_kind_check'
+                 AND pg_get_constraintdef(oid) LIKE '%''daily''%') THEN
+    ALTER TABLE ledger DROP CONSTRAINT IF EXISTS ledger_kind_check;
+    ALTER TABLE ledger ADD CONSTRAINT ledger_kind_check CHECK (kind IN ('shot', 'win', 'adjust', 'daily'));
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS ledger_daily ON ledger (player_id, id DESC) WHERE kind = 'daily';
 
 -- The database computes balance_after itself, so the CHECK above holds for
 -- every writer, whatever value they supply.

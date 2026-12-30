@@ -6,7 +6,7 @@ import { addToLedger, createSession, getBalance, hashToken, RETENTION, transacti
 import { checkPassword, hashPassword } from './password.js';
 import { ipKey, rateLimit } from './rate-limit.js';
 import { sessionReport } from './report.js';
-import { BET_STEPS, CHANCES, MULTIPLIERS } from './rules.js';
+import { BET_STEPS, CHANCES, DAILY, MULTIPLIERS } from './rules.js';
 
 export const STARTING_COINS = 1000;
 export const LIMITS = {
@@ -79,7 +79,7 @@ export function createApp(pool, limits = LIMITS) {
       const player = await createPlayer(db, input.username, hash);
       if (!player) return;
       const { id, ...account } = player;
-      return { token: await createSession(db, id), ...account, chances: CHANCES };
+      return { token: await createSession(db, id), ...account, ...(await dailyWait(db, id)), chances: CHANCES };
     });
     if (!created) return res.status(409).json({ error: 'username_taken' });
     res.status(201).json(created);
@@ -96,7 +96,7 @@ export function createApp(pool, limits = LIMITS) {
       return res.status(401).json({ error: 'wrong_username_or_password' });
     }
     const token = await createSession(pool, player.id);
-    res.json({ token, username: player.username, ...(await getBalance(pool, player.id)), chances: CHANCES });
+    res.json({ token, username: player.username, ...(await getBalance(pool, player.id)), ...(await dailyWait(pool, player.id)), chances: CHANCES });
   });
 
   // Every /api route below this line needs a session.
@@ -116,7 +116,13 @@ export function createApp(pool, limits = LIMITS) {
   });
 
   app.get('/api/me', async (req, res) => {
-    res.json({ username: req.player.username, ...(await getBalance(pool, req.player.id)), chances: CHANCES });
+    const { id, username } = req.player;
+    res.json({ username, ...(await getBalance(pool, id)), ...(await dailyWait(pool, id)), chances: CHANCES });
+  });
+
+  app.post('/api/daily', async (req, res) => {
+    const { status, response } = await transaction(pool, (db) => giveDaily(db, req.player.id));
+    res.status(status).json(response);
   });
 
   app.post('/api/logout', async (req, res) => {
@@ -186,6 +192,28 @@ async function findPlayer(db, username) {
   if (typeof username !== 'string') return undefined;
   const { rows } = await db.query('SELECT id, username FROM players WHERE lower(username) = lower($1)', [username.trim()]);
   return rows[0];
+}
+
+/** When the player's next daily coins are due: null and 0 if there is no wait. The milliseconds save the game from trusting its own clock. */
+async function dailyWait(db, playerId) {
+  const { rows: [last] } = await db.query(
+    `SELECT created_at + $2::interval AS next, extract(epoch FROM created_at + $2::interval - now())::float8 * 1000 AS wait
+     FROM ledger WHERE player_id = $1 AND kind = 'daily' ORDER BY id DESC LIMIT 1`,
+    [playerId, `${DAILY.hours} hours`],
+  );
+  return last && last.wait >= 0
+    ? { next_daily_at: last.next.toISOString(), daily_wait_ms: Math.ceil(last.wait) + 1 }
+    : { next_daily_at: null, daily_wait_ms: 0 };
+}
+
+/** Needs no idempotency key: a repeat is refused as too soon, with the balance the first one left. */
+async function giveDaily(db, playerId) {
+  await lockPlayers(db, playerId);
+  const [now, wait] = [await getBalance(db, playerId), await dailyWait(db, playerId)];
+  if (wait.next_daily_at) return { status: 409, response: { error: 'too_soon', ...now, ...wait } };
+  if (now.balance >= DAILY.below) return { status: 409, response: { error: 'balance_too_high', ...now, ...wait } };
+  const after = await addToLedger(db, playerId, DAILY.coins, 'daily', 'daily coins');
+  return { status: 200, response: { ...after, ...(await dailyWait(db, playerId)) } };
 }
 
 function idempotencyKey(req, res) {

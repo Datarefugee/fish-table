@@ -295,8 +295,8 @@ const fire = () => svg(160, 160, `
   <path d="M34 60 Q80 14 126 60" stroke="#fff" stroke-width="7" fill="none" opacity=".25"/>
   <g stroke="#fff6e0" stroke-width="7" fill="none"><circle cx="80" cy="80" r="25"/><path d="M80 44 V64 M80 96 V116 M44 80 H64 M96 80 H116"/></g>`);
 
-const toggle = (fill: string, stroke: string) =>
-  svg(90, 64, `<rect x="3" y="3" width="84" height="58" rx="18" fill="${fill}" stroke="${stroke}" stroke-width="3"/>`);
+const toggle = (fill: string, stroke: string, width = 90) =>
+  svg(width, 64, `<rect x="3" y="3" width="${width - 6}" height="58" rx="18" fill="${fill}" stroke="${stroke}" stroke-width="3"/>`);
 
 const crosshair = () =>
   svg(72, 72, `<g stroke="#fff" stroke-width="4" fill="none"><circle cx="36" cy="36" r="22"/><path d="M36 4 V20 M36 52 V68 M4 36 H20 M52 36 H68"/></g><circle cx="36" cy="36" r="3" fill="#fff"/>`);
@@ -318,6 +318,7 @@ export const STATIC_ART: [name: string, w: number, h: number, svg: string][] = [
   ['fire', 160, 160, fire()],
   ['toggleOff', 90, 64, toggle('#143a5c', '#4d86a8')],
   ['toggleOn', 90, 64, toggle('#1d9a5a', '#b8ffd6')],
+  ['claim', 250, 64, toggle('#ffd45e', '#fff3cf', 250)],
   ['crosshair', 72, 72, crosshair()],
   ['glow', 128, 128, radial(128, [0, 1], [0.25, 0.6], [1, 0])],
   ['ring', 160, 160, radial(160, [0, 0], [0.7, 0], [0.88, 0.95], [1, 0])],

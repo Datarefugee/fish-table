@@ -1,5 +1,5 @@
-import { Account, api, ApiError, Balance, newKey } from './api';
-import { BET_STEPS, Species } from './config';
+import { Account, api, ApiError, Balance, DailyWait, newKey } from './api';
+import { BET_STEPS, DAILY, Species } from './config';
 
 /** Stop firing while this many finished shots wait for the server. */
 const MAX_WAITING = 30;
@@ -40,12 +40,16 @@ export class Wallet {
   private openWins = 0;
   private readonly posting = new Set<Ticket>();
   private syncing?: Promise<void>;
+  /** When daily coins are due, on this device's clock. */
+  private dailyAt = 0;
+  private claiming = false;
 
   constructor(account: Account, private readonly signedOut: () => void) {
     this.username = account.username;
     this.chances = account.chances;
     this.latest = account;
     this.settled = account.balance;
+    this.waitForDaily(account);
     // Last chance to deliver when the page closes. The key makes a repeat harmless.
     addEventListener('pagehide', () => {
       for (const t of this.posting) api('shot', body(t), { key: t.key, keepalive: true }).catch(() => {});
@@ -73,6 +77,36 @@ export class Wallet {
 
   get canFire(): boolean {
     return this.canAfford && this.online && !this.syncing && this.posting.size < MAX_WAITING;
+  }
+
+  /** Whether the server should give daily coins now. It has the last word. */
+  get canClaim(): boolean {
+    return !this.claiming && this.online && !this.syncing && Date.now() >= this.dailyAt
+      && Math.max(this.settled, this.balance) < DAILY.below;
+  }
+
+  /** Asks for the daily coins. Callers check `canClaim` first. Resolves to true if they came. */
+  async claimDaily(): Promise<boolean> {
+    this.claiming = true;
+    try {
+      // The key only counts it as sent, so that a resync waits for it.
+      const answer = await this.send<Balance & DailyWait>('daily', {}, newKey());
+      if (!answer) {
+        this.resync();
+        return false;
+      }
+      this.waitForDaily(answer);
+      this.settled += DAILY.coins;
+      this.claiming = false;
+      this.take(answer);
+      return true;
+    } finally {
+      this.claiming = false;
+    }
+  }
+
+  private waitForDaily({ daily_wait_ms }: DailyWait): void {
+    this.dailyAt = daily_wait_ms ? Date.now() + daily_wait_ms : 0;
   }
 
   canStep(by: 1 | -1): boolean {
@@ -118,8 +152,13 @@ export class Wallet {
     }
     // The server works out the win itself; that figure counts, not ours.
     this.settled += answer.win - ticket.bet;
+    this.take(answer);
+  }
+
+  /** Notes a balance the server sent, and checks ours against it once no answer is outstanding. */
+  private take(answer: Balance): void {
     if (answer.ledger_id > this.latest.ledger_id) this.latest = answer;
-    if (!this.posting.size && !this.syncing) this.correct(this.latest);
+    if (!this.posting.size && !this.claiming && !this.syncing) this.correct(this.latest);
   }
 
   /** After a refusal: pause, let the requests already sent finish, then take the server's balance. */
@@ -127,7 +166,10 @@ export class Wallet {
     this.syncing ??= (async () => {
       while (this.sent > 0) await sleep(20);
       const account = await this.send<Account>('me');
-      if (account) this.correct(account, true);
+      if (account) {
+        this.waitForDaily(account);
+        this.correct(account, true);
+      }
       this.syncing = undefined;
     })();
   }
@@ -139,7 +181,7 @@ export class Wallet {
     this.corrections++;
   }
 
-  /** Shots sent and not yet answered. */
+  /** Shots and daily coins sent and not yet answered. */
   private sent = 0;
 
   /** Retries with the same key until the server answers. Returns undefined if it refused. */

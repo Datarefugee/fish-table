@@ -16,7 +16,7 @@ COPY server/package.json server/package-lock.json ./
 RUN npm ci --omit=dev
 COPY server/ ./
 # The rules the server shares with the game.
-COPY src/bet-steps.json src/multipliers.json src/calibration.json ../src/
+COPY src/bet-steps.json src/multipliers.json src/calibration.json src/daily.json ../src/
 COPY --from=build /app/dist ../dist
 ENV NODE_ENV=production HOST=0.0.0.0
 USER node

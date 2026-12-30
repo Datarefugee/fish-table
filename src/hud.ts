@@ -32,6 +32,8 @@ export class Hud {
   private readonly auto: Phaser.GameObjects.Image;
   private readonly lock: Phaser.GameObjects.Image;
   private readonly offline: Phaser.GameObjects.Text;
+  private readonly claim: Phaser.GameObjects.Image;
+  private readonly claimLabel: Phaser.GameObjects.Text;
   private debug?: Phaser.GameObjects.Text;
   private pulse = 0;
   private flash = 0;
@@ -60,6 +62,10 @@ export class Hud {
       });
     this.offline = this.label(WIDTH / 2, 130, 'Reconnecting…', 28, '#ffd45e').setVisible(false);
 
+    // Below the balance. Hidden buttons take no taps, so the water behind stays playable.
+    this.claim = this.button(145, 122, 'claim', () => { if (wallet.canClaim) void wallet.claimDaily(); }).setVisible(false);
+    this.claimLabel = this.label(145, 122, 'Get coins', 26, '#06203f').setDepth(63).setVisible(false);
+
     // The panel is interactive only so that taps on it don't fire the cannon.
     scene.add.image(PANEL_X, PANEL_Y, ATLAS, 'panel').setDepth(60).setInteractive();
     this.warning = scene.add.image(PANEL_X, PANEL_Y, ATLAS, 'panelWarning').setDepth(61).setAlpha(0);
@@ -82,7 +88,7 @@ export class Hud {
     };
     this.auto = toggle(WIDTH - 150, 'AUTO', () => { gunner.auto = !gunner.auto; });
     this.lock = toggle(WIDTH - 52, 'LOCK', () => { gunner.lock = !gunner.lock; });
-    if (hitRate) this.debug = this.label(24, 96, '', 20, '#c8ffd8').setOrigin(0, 0).setAlign('left');
+    if (hitRate) this.debug = this.label(24, 164, '', 20, '#c8ffd8').setOrigin(0, 0).setAlign('left');
     this.update(0);
   }
 
@@ -114,6 +120,8 @@ export class Hud {
     this.lock.setFrame(this.gunner.lock ? 'toggleOn' : 'toggleOff');
     this.fire.setAlpha(wallet.canFire ? 1 : DIM);
     this.offline.setVisible(!wallet.online);
+    this.claim.setVisible(wallet.canClaim);
+    this.claimLabel.setVisible(wallet.canClaim);
 
     this.pulse = wallet.canAfford ? 0 : this.pulse + dt;
     this.warning.setAlpha(wallet.canAfford ? 0 : 0.55 - 0.45 * Math.cos(this.pulse * Math.PI * 2 * 1.4));

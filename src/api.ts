@@ -6,7 +6,11 @@ export interface Balance {
   /** The ledger row the balance comes from: the higher one is the newer. */
   ledger_id: number;
 }
-export interface Account extends Balance {
+export interface DailyWait {
+  /** Until the server will give daily coins again, balance permitting. */
+  daily_wait_ms: number;
+}
+export interface Account extends Balance, DailyWait {
   username: string;
   /** Capture chance per roll, [bet step][species]. */
   chances: number[][];

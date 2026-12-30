@@ -1,4 +1,5 @@
 import betSteps from './bet-steps.json';
+import daily from './daily.json';
 import multipliers from './multipliers.json';
 
 export const WIDTH = 720;
@@ -14,6 +15,8 @@ export const INITIAL_FISH = 6;
 
 /** Whole numbers, ascending. Each step has its own cannon tier. The server reads the same file. */
 export const BET_STEPS: readonly number[] = betSteps;
+/** Daily coins: how many, for balances under what, and the hours between them. */
+export const DAILY = daily;
 export const MIN_SHOT_INTERVAL = 60; // ms, hard limit for taps
 
 /** Target return per shot fired. */

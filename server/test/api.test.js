@@ -16,7 +16,7 @@ import { cleanup } from '../cleanup.js';
 import { addToLedger, applySchema, createPool, transaction } from '../db.js';
 import { ipKey } from '../rate-limit.js';
 import { sessionReport } from '../report.js';
-import { BET_STEPS, CHANCES, MULTIPLIERS } from '../rules.js';
+import { BET_STEPS, CHANCES, DAILY, MULTIPLIERS } from '../rules.js';
 
 if (!process.env.TEST_DATABASE_URL) throw new Error('Set TEST_DATABASE_URL to a throwaway database');
 
@@ -115,7 +115,7 @@ test('same new username requested at once creates one player', async () => {
 test('every game route requires a session', async () => {
   for (const token of [undefined, 'bad']) {
     for (const path of ['/api/me', '/api/admin/report', '/api/admin/player']) assert.equal((await call('GET', path, undefined, { token })).status, 401);
-    for (const path of ['/api/shot', '/api/logout', '/api/admin/adjust']) assert.equal((await post(path, {}, { token, key: 'k' })).status, 401);
+    for (const path of ['/api/shot', '/api/logout', '/api/daily', '/api/admin/adjust']) assert.equal((await post(path, {}, { token, key: 'k' })).status, 401);
   }
 });
 
@@ -508,4 +508,65 @@ test('an adjustment counts once per Idempotency-Key', async () => {
   const cross = await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2
     ? adjust(`c${i}`, { username: other.username }) : adjust(`c${i}`, { username: admin.username }, other.token))));
   assert.ok(cross.every((r) => r.status === 200));
+});
+
+const HOUR = 60 * 60 * 1000;
+const daily = (p) => post('/api/daily', {}, { token: p.token });
+/** A daily grant made `hours` ago. The ledger is append-only, so it is written with its old date. */
+const oldDaily = (p, hours) => pool.query(
+  "INSERT INTO ledger (player_id, delta, kind, created_at) VALUES ($1, $2, 'daily', now() - $3 * interval '1 hour')", [p.id, DAILY.coins, hours]);
+
+test('daily coins: 500 once, and a second call inside 20 hours is refused', async () => {
+  assert.deepEqual(DAILY, { coins: 500, below: 2000, hours: 20 });
+  const p = await newPlayer(100);
+  const me = async () => (await call('GET', '/api/me', undefined, { token: p.token })).body;
+  assert.deepEqual([(await me()).next_daily_at, (await me()).daily_wait_ms], [null, 0]);
+
+  const first = await daily(p);
+  assert.deepEqual([first.status, first.body.balance], [200, 600]);
+  assert.ok(Math.abs(new Date(first.body.next_daily_at) - Date.now() - 20 * HOUR) < 60_000);
+  assert.ok(Math.abs(first.body.daily_wait_ms - 20 * HOUR) < 60_000);
+
+  const second = await daily(p);
+  assert.deepEqual([second.status, second.body.error, second.body.balance, second.body.next_daily_at], [409, 'too_soon', 600, first.body.next_daily_at]);
+  assert.equal((await me()).next_daily_at, first.body.next_daily_at);
+  const login = await post('/api/login', { username: p.username, password: PASSWORD });
+  assert.equal(login.body.next_daily_at, first.body.next_daily_at);
+  const { rows } = await pool.query("SELECT delta, balance_after FROM ledger WHERE player_id = $1 AND kind = 'daily'", [p.id]);
+  assert.deepEqual(rows, [{ delta: 500, balance_after: 600 }]);
+});
+
+test('daily coins: the 20 hours, the 2,000 limit and calls at once', async () => {
+  const early = await newPlayer(100);
+  await oldDaily(early, 19.99);
+  assert.equal((await daily(early)).body.error, 'too_soon');
+  const due = await newPlayer(100);
+  await oldDaily(due, 20.01);
+  assert.deepEqual([(await daily(due)).status, (await daily(due)).status], [200, 409]);
+
+  const rich = await newPlayer(2000);
+  const refused = await daily(rich);
+  assert.deepEqual([refused.status, refused.body.error, refused.body.balance, refused.body.next_daily_at], [409, 'balance_too_high', 2000, null]);
+  await shoot(rich, 1);
+  assert.equal((await daily(rich)).body.balance, 2499); // 1,999 is under, and a refusal starts no wait
+
+  const p = await newPlayer(100);
+  const all = await Promise.all(Array.from({ length: 10 }, () => daily(p)));
+  assert.equal(all.filter((r) => r.status === 200).length, 1);
+  assert.equal(await balance(p), 600);
+});
+
+test('a database from before daily coins is upgraded once, on boot', async () => {
+  const kinds = async () => (await pool.query("SELECT oid, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'ledger_kind_check' AND conrelid = 'ledger'::regclass")).rows;
+  await pool.query('ALTER TABLE ledger DROP CONSTRAINT ledger_kind_check');
+  await pool.query("ALTER TABLE ledger ADD CONSTRAINT ledger_kind_check CHECK (kind IN ('shot', 'win', 'adjust')) NOT VALID");
+  const p = await newPlayer(100);
+  assert.equal((await daily(p)).status, 500);
+  await applySchema(pool);
+  const [upgraded] = await kinds();
+  assert.match(upgraded.def, /daily/);
+  assert.equal((await daily(p)).body.balance, 600);
+  await assert.rejects(addToLedger(pool, p.id, 1, 'gift'), { constraint: 'ledger_kind_check' });
+  await applySchema(pool);
+  assert.deepEqual(await kinds(), [upgraded]); // left alone the second time
 });
