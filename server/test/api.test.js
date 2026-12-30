@@ -114,7 +114,7 @@ test('same new username requested at once creates one player', async () => {
 
 test('every game route requires a session', async () => {
   for (const token of [undefined, 'bad']) {
-    for (const path of ['/api/me', '/api/admin/report', '/api/admin/player']) assert.equal((await call('GET', path, undefined, { token })).status, 401);
+    for (const path of ['/api/me', '/api/online', '/api/admin/report', '/api/admin/player']) assert.equal((await call('GET', path, undefined, { token })).status, 401);
     for (const path of ['/api/shot', '/api/logout', '/api/daily', '/api/admin/adjust']) assert.equal((await post(path, {}, { token, key: 'k' })).status, 401);
   }
 });
@@ -575,4 +575,16 @@ test('a database from before daily coins is upgraded once, on boot', async () =>
   await assert.rejects(addToLedger(pool, p.id, 1, 'gift'), { constraint: 'ledger_kind_check' });
   await applySchema(pool);
   assert.deepEqual(await kinds(), [upgraded]); // left alone the second time
+});
+
+test('the online count is of players seen in the last 90 seconds, each once', async () => {
+  const [a, b] = [await newPlayer(100), await newPlayer(100)];
+  await pool.query("UPDATE sessions SET last_seen = now() - interval '10 minutes'");
+  const online = async (p) => (await call('GET', '/api/online', undefined, { token: p.token })).body.online;
+  assert.equal(await online(a), 1); // asking is what counts a player as here
+  assert.equal(await online(b), 2);
+  await post('/api/login', { username: a.username, password: PASSWORD });
+  assert.equal(await online(b), 2); // a second device is still one player
+  await pool.query("UPDATE sessions SET last_seen = now() - interval '91 seconds' WHERE player_id = $1", [a.id]);
+  assert.equal(await online(b), 1);
 });

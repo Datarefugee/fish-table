@@ -9,6 +9,8 @@ import { sessionReport } from './report.js';
 import { BET_STEPS, CHANCES, DAILY, MULTIPLIERS } from './rules.js';
 
 export const STARTING_COINS = 500;
+/** A little over the minute between the game's requests. */
+const ONLINE_WITHIN = '90 seconds';
 export const LIMITS = {
   shot: { limit: 40, windowMs: 1000 }, // per player
   login: { limit: 5, windowMs: 60_000 }, // per IP, sign-ups and log-ins together
@@ -118,6 +120,13 @@ export function createApp(pool, limits = LIMITS) {
   app.get('/api/me', async (req, res) => {
     const { id, username } = req.player;
     res.json({ username, ...(await getBalance(pool, id)), ...(await dailyWait(pool, id)), chances: CHANCES });
+  });
+
+  // Players with the game open: it asks once a minute, and every request marks the session as seen.
+  app.get('/api/online', async (_req, res) => {
+    const { rows: [{ online }] } = await pool.query(
+      'SELECT count(DISTINCT player_id)::int AS online FROM sessions WHERE last_seen > now() - $1::interval', [ONLINE_WITHIN]);
+    res.json({ online });
   });
 
   app.post('/api/daily', async (req, res) => {

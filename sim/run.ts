@@ -11,6 +11,7 @@ import { isMainThread, parentPort, Worker } from 'node:worker_threads';
 import calibration from '../src/calibration.json';
 import { Calibration, CAPTURE_CHANCES, captureChances } from '../src/capture';
 import { BET_STEPS, RTP, SPECIES, TIERS } from '../src/config';
+import { BOTS } from '../src/seats/seat';
 import { play, Player, PLAYERS, Result } from './play';
 
 const TOLERANCE = 0.01; // relative: 0.9405 to 0.9595
@@ -27,8 +28,11 @@ const SETTLED = 0.005;
 const CALIBRATE_SEED = 1_000_000;
 const CHECK_SEED = 2_000_000;
 const STYLE_SEED = 3_000_000;
+const SENSITIVITY_SEED = 4_000_000;
+/** The return is also reported with these many bots, on odds calibrated for BOTS. */
+const BOT_COUNTS = [0, 2, 4, 6];
 
-interface Job { step: number; seed: number; player: Player; chances: number[][] }
+interface Job { step: number; seed: number; player: Player; chances: number[][]; bots: number }
 
 const sum = (v: number[]) => v.reduce((a, b) => a + b, 0);
 
@@ -59,9 +63,9 @@ async function runAll(jobs: Job[]): Promise<Result[]> {
 }
 
 /** `batches` independent sessions for every bet step. */
-async function sessions(batches: number, seed: number, player: Player, chances: number[][]): Promise<Result[][]> {
+async function sessions(batches: number, seed: number, player: Player, chances: number[][], bots = BOTS): Promise<Result[][]> {
   const jobs = BET_STEPS.flatMap((_, step) =>
-    Array.from({ length: batches }, (_, b) => ({ step, seed: seed + step * 10_000 + b, player, chances })));
+    Array.from({ length: batches }, (_, b) => ({ step, seed: seed + step * 10_000 + b, player, chances, bots })));
   const flat = await runAll(jobs);
   return BET_STEPS.map((_, step) => flat.slice(step * batches, (step + 1) * batches));
 }
@@ -71,7 +75,7 @@ function total(rs: Result[]): Result {
   return {
     shots: sum(rs.map((r) => r.shots)),
     hits: add('hits'), rolls: add('rolls'), captures: add('captures'),
-    worn: add('worn'), wornHits: add('wornHits'), escaped: add('escaped'),
+    worn: add('worn'), wornHits: add('wornHits'), escaped: add('escaped'), taken: add('taken'),
   };
 }
 
@@ -129,7 +133,7 @@ async function main(): Promise<void> {
   if (stale && !process.argv.includes('--calibrate')) throw new Error('src/calibration.json does not match the fish settings. Run: npm run calibrate');
   const chances = process.argv.includes('--calibrate') ? await calibrate(batches) : CAPTURE_CHANCES.map((c) => [...c]);
 
-  const measure = async (player: Player, seed: number, count: number) => (await sessions(count, seed, player, chances)).map((rs, step) => {
+  const measure = async (player: Player, seed: number, count: number, bots = BOTS) => (await sessions(count, seed, player, chances, bots)).map((rs, step) => {
     const t = total(rs);
     const rtp = rtpOf(t, chances[step]);
     const each = rs.map((r) => rtpOf(r, chances[step]));
@@ -156,6 +160,9 @@ async function main(): Promise<void> {
     });
   }
 
+  const byBots: Awaited<ReturnType<typeof measure>>[] = [];
+  for (const n of BOT_COUNTS) byBots.push(n === BOTS ? rows : await measure(REFERENCE, SENSITIVITY_SEED + n * 100_000, Math.max(2, Math.ceil(batches / 2)), n));
+
   const names = SPECIES.map((s) => `${s.id} x${s.multiplier}`);
   const report = [
     table(['Bet', 'Shots/sec', 'RTP per shot fired', 'Std. error', 'RTP per hit', 'Hit rate', 'Shots per capture', 'Paid out by the rolls', 'Result'],
@@ -168,6 +175,9 @@ async function main(): Promise<void> {
       s.limits.floor?.toFixed(2) ?? (s.limits.warnBelow ? `${s.limits.warnBelow.toFixed(2)} (report only)` : 'none'),
       !s.rows.every((r) => r.pass) ? '**FAIL**' : s.rows.some((r) => r.low) ? '**LOW**' : 'PASS',
     ])),
+    `\nThe reference player's return with other numbers of bots, on the same odds. Not a pass or fail: the game always seats ${BOTS}.\n`,
+    table(['Bots', ...BET_STEPS.map((b) => `Bet ${b}`)], byBots.map((r, i) => [
+      BOT_COUNTS[i] === BOTS ? `**${BOTS}** (calibrated)` : BOT_COUNTS[i], ...r.map((v) => `${v.rtp.toFixed(3)} (${pct(v.hitRate, 0)})`)])),
     '\nHits to bring a fish to zero HP, measured on every fish that got there:\n',
     table(['Bet', ...names], [
       ['HP', ...SPECIES.map((s) => s.hp)],
@@ -180,13 +190,15 @@ async function main(): Promise<void> {
     '\nShots spent per capture, counting misses and fish that got away:\n',
     table(['Bet', ...names], rows.map((r, i) => [BET_STEPS[i], ...r.t.captures.map((c, s) => (r.t.hits[s] / c / r.hitRate).toFixed(1))])),
     '\nEscape rate: of the fish that took at least one hit, how many left the screen uncaptured:\n',
-    table(['Bet', ...names], rows.map((r, i) => [BET_STEPS[i], ...r.t.escaped.map((e, s) => pct(e / (e + r.t.captures[s])))])),
+    table(['Bet', ...names], rows.map((r, i) => [BET_STEPS[i], ...r.t.escaped.map((e, s) => pct(e / (e + r.t.captures[s] + r.t.taken[s])))])),
+    '\nTaken by a bot: of the fish the player hit at least once, how many a bot caught:\n',
+    table(['Bet', ...names], rows.map((r, i) => [BET_STEPS[i], ...r.t.taken.map((n, s) => pct(n / (n + r.t.captures[s] + r.t.escaped[s])))])),
   ].join('\n');
 
   const readme = readFileSync('README.md', 'utf8');
   const block = /(<!-- sim:start -->\n)[\s\S]*(<!-- sim:end -->)/;
   if (!block.test(readme)) throw new Error('README.md is missing its sim:start / sim:end markers');
-  const intro = `Target ${RTP} ±${pct(TOLERANCE, 0)} (${(RTP * (1 - TOLERANCE)).toFixed(4)} to ${(RTP * (1 + TOLERANCE)).toFixed(4)}). ${(batches * BATCH_SHOTS).toLocaleString('en-US')} shots per bet step.\n\n`;
+  const intro = `Measured on the human seat, at a table with ${BOTS} bots. Target ${RTP} ±${pct(TOLERANCE, 0)} (${(RTP * (1 - TOLERANCE)).toFixed(4)} to ${(RTP * (1 + TOLERANCE)).toFixed(4)}). ${(batches * BATCH_SHOTS).toLocaleString('en-US')} shots per bet step.\n\n`;
   writeFileSync('README.md', readme.replace(block, (_, a, b) => `${a}${intro}${report}\n${b}`));
 
   console.log(`\n${intro}${report}\n`);
@@ -206,4 +218,4 @@ function table(head: (string | number)[], body: (string | number)[][]): string {
 }
 
 if (isMainThread) await main();
-else parentPort!.on('message', (j: Job) => parentPort!.postMessage(play(j.step, BATCH_SHOTS, j.seed, j.player, j.chances)));
+else parentPort!.on('message', (j: Job) => parentPort!.postMessage(play(j.step, BATCH_SHOTS, j.seed, j.player, j.chances, j.bots)));

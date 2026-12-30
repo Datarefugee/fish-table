@@ -1,16 +1,21 @@
 import Phaser from 'phaser';
 import { Background } from './background';
-import { Cannon } from './cannon';
-import { MIN_SHOT_INTERVAL } from './config';
+import { api } from './api';
+import { Cannon, SideCannon } from './cannon';
+import { MIN_SHOT_INTERVAL, WIDTH } from './config';
 import { aimAngle, FishState, Gunner, ShotState, World } from './core';
 import { Fish } from './fish';
 import { Effects, HitsLeft } from './fx';
 import { HitRateMonitor } from './hitrate';
 import { Hud } from './hud';
 import { Projectile } from './projectile';
+import { BOT_CANNON_SCALE, BotDirector } from './seats/bots';
+import { Feed, SeatPanel } from './seats/panel';
+import { css, mounts, PLAYER_COLOUR, Seat, SEATS } from './seats/seat';
 import { ATLAS, buildAtlas, buildBackgroundTextures } from './textures';
 import { Ticket, Wallet } from './wallet';
 
+const ONLINE_EVERY = 60_000; // ms
 /** Open the game with ?debug or #debug to show live hit rates. */
 const DEBUG = /[?&#]debug\b/.test(location.search + location.hash);
 
@@ -38,6 +43,14 @@ export class GameScene extends Phaser.Scene {
   private crosshair!: Phaser.GameObjects.Image;
   private hitsLeft!: HitsLeft;
   private lastShotAt = -Infinity;
+  /** The player's seat, picked at random. Bots get the others. */
+  private readonly me: Seat;
+  private bots!: BotDirector;
+  private readonly sideCannons = new Map<number, SideCannon>();
+  private panel!: SeatPanel;
+  private feed!: Feed;
+  /** Players really online, from the server. Null until it answers. */
+  private online: number | null = null;
   /** The paid shot in each slot. */
   private readonly tickets = new Map<ShotState, Ticket>();
   /** Pointers whose current press began on the HUD; they never aim. */
@@ -47,14 +60,19 @@ export class GameScene extends Phaser.Scene {
   /** Where an idle mouse points. Turns the barrel but does not move the crosshair. */
   private hoverAngle: number | null = null;
 
-  constructor(readonly wallet: Wallet) {
+  constructor(readonly wallet: Wallet, private readonly room: string) {
     super('game');
+    this.me = { id: Math.floor(Math.random() * SEATS), name: wallet.username, colour: PLAYER_COLOUR, kind: 'human', balance: wallet.balance };
   }
 
   create(): void {
     this.world = new World({
       hit: (shot, fish, captured) => this.onHit(shot, fish, captured),
       miss: (shot) => {
+        if (shot.seatId !== this.me.id) {
+          this.bots.resolve(shot, null, false);
+          return;
+        }
         this.hitRate.record(shot.step, false);
         this.wallet.resolve(this.tickets.get(shot)!, null, false);
       },
@@ -78,7 +96,40 @@ export class GameScene extends Phaser.Scene {
       },
     }, DEBUG ? this.hitRate : undefined);
 
+    this.panel = new SeatPanel(this, this.room);
+    this.feed = new Feed(this);
+    this.createBots();
+
     this.createInput();
+    void this.countOnline();
+  }
+
+  private createBots(): void {
+    const empty = Array.from({ length: SEATS }, (_, id) => id).filter((id) => id !== this.me.id);
+    empty.forEach((id, i) => this.sideCannons.set(id, new SideCannon(this, mounts(WIDTH)[i])));
+    this.bots = new BotDirector(this.world, empty, this.wallet.chances, Math.random, {
+      joined: (seat) => {
+        this.sideCannons.get(seat.id)!.seat(seat);
+        this.feed.add(`${seat.name} joined`, seat.colour);
+      },
+      left: (seat) => this.feed.add(`${seat.name} left`, seat.colour),
+      chat: (seat, line) => this.feed.add(`${seat.name}: ${line}`, seat.colour),
+      fired: (seat, shot, angle) => {
+        this.projectiles[this.world.shots.indexOf(shot)].appear(seat.colour, BOT_CANNON_SCALE);
+        this.sideCannons.get(seat.id)!.kick(angle, shot.step);
+      },
+    }, this.wallet.username);
+    for (const { seat } of this.bots.seated) this.sideCannons.get(seat.id)!.seat(seat);
+  }
+
+  private async countOnline(): Promise<void> {
+    for (;;) {
+      if (!document.hidden) {
+        // Only for show: on any error the last count goes, and the next minute tries again.
+        this.online = await api<{ online: number }>('online').then((r) => r.online, () => null);
+      }
+      await new Promise((r) => setTimeout(r, ONLINE_EVERY));
+    }
   }
 
   private createInput(): void {
@@ -115,28 +166,34 @@ export class GameScene extends Phaser.Scene {
     const now = performance.now();
     if (now - this.lastShotAt < MIN_SHOT_INTERVAL || !this.wallet.canFire) return;
     const { gunner, world } = this;
-    const slot = world.shots.findIndex((s) => !s.active);
-    if (slot < 0 || !world.fire(gunner.step, gunner.angle)) return;
+    const shot = world.fire(gunner.step, gunner.angle, this.me.id);
+    if (!shot) return;
 
     this.lastShotAt = now;
     gunner.fired();
-    const shot = world.shots[slot];
     this.tickets.set(shot, this.wallet.fire());
-    this.projectiles[slot].appear();
+    this.projectiles[world.shots.indexOf(shot)].appear();
     this.cannon.kick(gunner.angle);
     this.effects.muzzle(shot.x, shot.y, gunner.step);
   }
 
   private onHit(shot: ShotState, fish: FishState, captured: boolean): void {
     const sprite = this.fish[this.world.fish.indexOf(fish)];
-    this.hitRate.record(shot.step, true);
-    this.effects.hit(shot.x, shot.y);
-    const win = this.wallet.resolve(this.tickets.get(shot)!, fish.species, captured);
+    const mine = shot.seatId === this.me.id;
+    let seat = this.me, win: number;
+    if (mine) {
+      this.hitRate.record(shot.step, true);
+      this.effects.hit(shot.x, shot.y);
+      win = this.wallet.resolve(this.tickets.get(shot)!, fish.species, captured);
+    } else {
+      ({ seat, win } = this.bots.resolve(shot, fish, captured)!);
+    }
     if (!captured) {
       sprite.flashHit();
       return;
     }
-    this.effects.capture(sprite, win);
+    this.effects.capture(sprite, win, css(seat.colour), mine);
+    this.feed.add(`${seat.name} caught a ${fish.species.id} +${win.toLocaleString('en-US')}`, seat.colour);
   }
 
   update(_time: number, delta: number): void {
@@ -152,6 +209,12 @@ export class GameScene extends Phaser.Scene {
     for (const p of this.triggers) if (!p.isDown) this.triggers.delete(p);
     gunner.held = this.triggers.size > 0;
     if (gunner.update(dt)) this.fire();
+    // After the player, who gets first pick of a free shot slot.
+    this.bots.update(dt);
+    for (const c of this.sideCannons.values()) c.update(dt);
+    this.me.balance = this.wallet.balance;
+    this.panel.show(Array.from({ length: SEATS }, (_, id) => (id === this.me.id ? this.me : this.bots.seat(id)!)), this.online);
+    this.feed.update(dt);
 
     const { target } = gunner;
     this.crosshair.setPosition(target?.x ?? gunner.x, target?.y ?? gunner.y)

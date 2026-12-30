@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { setToken } from './api';
 import { HEIGHT, WIDTH } from './config';
 import { signIn } from './login';
+import { joinRoom } from './seats/room';
 import { BootScene, GameScene } from './scene';
 import { Wallet } from './wallet';
 
@@ -23,7 +24,7 @@ const game = new Phaser.Game({
   audio: { noAudio: true },
   disableContextMenu: true,
   banner: false,
-  scene: [new BootScene(), new GameScene(wallet)],
+  scene: [new BootScene(), new GameScene(wallet, joinRoom())],
 });
 
 // Console access while developing.

@@ -11,7 +11,7 @@ export const SWIM_FRAMES = 8;
 export const FISH_POOL = 18;
 /** Fish kept swimming at all times. */
 export const TARGET_FISH = 15;
-export const PROJECTILE_POOL = 96;
+export const PROJECTILE_POOL = 200;
 
 /** Whole numbers, ascending. Each step has its own cannon tier. The server reads the same file. */
 export const BET_STEPS: readonly number[] = betSteps;

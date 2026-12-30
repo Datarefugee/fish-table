@@ -137,8 +137,13 @@ export class FishState {
   }
 }
 
+/** Where a shot leaves from: a cannon's pivot, and how far its muzzle is from it. */
+export interface Muzzle { x: number; y: number; reach: number }
+
 export class ShotState {
   active = false;
+  /** The seat that fired it. */
+  seatId = 0;
   step = 0;
   x = 0;
   y = 0;
@@ -151,12 +156,14 @@ export class ShotState {
   target: FishState | null = null;
   private targetTime = Infinity;
 
-  launch(step: number, angle: number): void {
+  launch(step: number, angle: number, seatId: number, from?: Muzzle): void {
     const { barrel: [w], pivot, speed } = TIERS[step];
+    const { x, y, reach } = from ?? { x: CANNON_X, y: CANNON_Y, reach: w - pivot };
     this.active = true;
+    this.seatId = seatId;
     this.step = step;
-    this.x = this.fromX = CANNON_X + Math.cos(angle) * (w - pivot);
-    this.y = this.fromY = CANNON_Y + Math.sin(angle) * (w - pivot);
+    this.x = this.fromX = x + Math.cos(angle) * reach;
+    this.y = this.fromY = y + Math.sin(angle) * reach;
     this.vx = Math.cos(angle) * speed;
     this.vy = Math.sin(angle) * speed;
     this.bounces = 0;
@@ -252,11 +259,11 @@ export class World {
     return fish;
   }
 
-  /** Returns false if every shot slot is in flight. */
-  fire(step: number, angle: number): boolean {
+  /** Fires from the player's cannon unless told otherwise. Returns undefined if every shot slot is in flight. */
+  fire(step: number, angle: number, seatId = 0, from?: Muzzle): ShotState | undefined {
     const shot = this.shots.find((s) => !s.active);
-    shot?.launch(step, angle);
-    return shot !== undefined;
+    shot?.launch(step, angle, seatId, from);
+    return shot;
   }
 
   /** One frame: collisions for the last movement, then movement, then spawning. */

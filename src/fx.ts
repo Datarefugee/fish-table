@@ -53,9 +53,9 @@ class FloatingText extends Phaser.GameObjects.Text {
     this.setOrigin(0.5).setDepth(55).setActive(false).setVisible(false);
   }
 
-  play(x: number, y: number, text: string, scale: number): void {
+  play(x: number, y: number, text: string, scale: number, colour: string): void {
     this.age = 0;
-    this.setText(text).setScale(scale).setAlpha(1).setActive(true).setVisible(true);
+    this.setText(text).setColor(colour).setScale(scale).setAlpha(1).setActive(true).setVisible(true);
     // Fish can be captured while partly off-screen; keep the whole text readable.
     const half = this.displayWidth / 2 + 8;
     this.startY = Phaser.Math.Clamp(y, 130 + TEXT_RISE, HEIGHT);
@@ -159,7 +159,8 @@ export class Effects {
     this.burst(x, y, 5, 180, 0xffffff);
   }
 
-  capture(fish: Fish, win: number): void {
+  /** `colour` is the winning seat's. `mine` is false for other seats, whose wins are shown smaller. */
+  capture(fish: Fish, win: number, colour: string, mine: boolean): void {
     const { size: [w], color } = fish.slot.species;
     const k = w / 160;
     // White silhouette of the fish swelling out, then rings, sparks and bubbles.
@@ -170,9 +171,9 @@ export class Effects {
     this.pop('ring', fish.x, fish.y, 0.1 * k, 1.1 * k, 0.6, 0xffffff);
     this.burst(fish.x, fish.y, Math.round(8 + 14 * k), 200 + 160 * k, color);
     this.bubbles.explode(Math.round(4 + 7 * k), fish.x, fish.y);
-    this.texts[this.nextText].play(fish.x, fish.y, `+${win}`, Phaser.Math.Clamp(0.7 + 0.35 * k, 0.8, 1.7));
+    this.texts[this.nextText].play(fish.x, fish.y, `+${win}`, Phaser.Math.Clamp(0.7 + 0.35 * k, 0.8, 1.7) * (mine ? 1 : 0.6), colour);
     this.nextText = (this.nextText + 1) % this.texts.length;
-    if (isBoss(fish.slot.species)) this.scene.cameras.main.shake(350, 0.008);
+    if (mine && isBoss(fish.slot.species)) this.scene.cameras.main.shake(350, 0.008);
   }
 
   private burst(x: number, y: number, count: number, speed: number, tint: number): void {
