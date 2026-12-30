@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { addToLedger, createSession, getBalance, hashToken, RETENTION, transaction } from './db.js';
@@ -16,9 +17,26 @@ export const LIMITS = {
 const USERNAME = /^[A-Za-z0-9_-]{3,32}$/;
 const PASSWORD_LENGTH = [8, 200];
 const MAX_KEY_LENGTH = 200;
+const HEALTH_TIMEOUT = 3000; // ms
 const GAME = fileURLToPath(new URL('../dist', import.meta.url));
 
 const bearer = (req) => /^Bearer (\S+)$/i.exec(req.get('Authorization') ?? '')?.[1];
+
+/** The player's IP: from CLIENT_IP_HEADER if set (only safe if the host always overwrites that header), else see TRUST_PROXY. */
+const clientIp = (req) => (process.env.CLIENT_IP_HEADER && req.get(process.env.CLIENT_IP_HEADER)) || req.ip;
+
+export const validCredentials = (username, password) => typeof username === 'string' && typeof password === 'string'
+  && USERNAME.test(username) && password.length >= PASSWORD_LENGTH[0] && password.length <= PASSWORD_LENGTH[1];
+
+/** Adds a player with the starting coins. Returns undefined if the name is taken. */
+export async function createPlayer(db, username, passwordHash) {
+  const { rows: [player] } = await db.query(
+    'INSERT INTO players (username, password_hash) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING id, username',
+    [username, passwordHash],
+  );
+  if (!player) return undefined;
+  return { ...player, ...(await addToLedger(db, player.id, STARTING_COINS, 'adjust', 'starting coins')) };
+}
 
 export function createApp(pool, limits = LIMITS) {
   const app = express();
@@ -29,28 +47,36 @@ export function createApp(pool, limits = LIMITS) {
   app.use(express.json({ limit: '10kb' }));
 
   const perPlayer = (limit) => rateLimit({ ...limit, key: (req) => req.player.id });
-  const loginLimit = rateLimit({ ...limits.login, key: (req) => ipKey(req.ip) });
+  const loginLimit = rateLimit({ ...limits.login, key: (req) => ipKey(clientIp(req)) });
 
   function credentials(req, res) {
     const { username, password } = req.body ?? {};
-    const ok = typeof username === 'string' && typeof password === 'string' && USERNAME.test(username)
-      && password.length >= PASSWORD_LENGTH[0] && password.length <= PASSWORD_LENGTH[1];
+    const ok = validCredentials(username, password);
     if (!ok) res.status(400).json({ error: 'invalid_username_or_password_format' });
     return ok && { username, password };
   }
+
+  // For the host's health check: up, and able to reach the database.
+  app.get('/api/health', async (_req, res) => {
+    const timeout = sleep(HEALTH_TIMEOUT, null, { ref: false }).then(() => { throw new Error('timed out'); });
+    try {
+      await Promise.race([pool.query('SELECT 1'), timeout]);
+      res.json({ status: 'ok' });
+    } catch (err) {
+      console.error('Health check failed:', err.message);
+      res.status(503).json({ error: 'database_unavailable' });
+    }
+  });
 
   app.post('/api/signup', loginLimit, async (req, res) => {
     const input = credentials(req, res);
     if (!input) return;
     const hash = await hashPassword(input.password);
     const created = await transaction(pool, async (db) => {
-      const { rows: [player] } = await db.query(
-        'INSERT INTO players (username, password_hash) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING id, username',
-        [input.username, hash],
-      );
+      const player = await createPlayer(db, input.username, hash);
       if (!player) return;
-      const balance = await addToLedger(db, player.id, STARTING_COINS, 'adjust', 'starting coins');
-      return { token: await createSession(db, player.id), username: player.username, ...balance, chances: CHANCES };
+      const { id, ...account } = player;
+      return { token: await createSession(db, id), ...account, chances: CHANCES };
     });
     if (!created) return res.status(409).json({ error: 'username_taken' });
     res.status(201).json(created);

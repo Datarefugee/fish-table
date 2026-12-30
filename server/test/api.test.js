@@ -1,9 +1,17 @@
 // Runs against a real Postgres: TEST_DATABASE_URL=postgres://... npm test
 // Use a throwaway database; the ledger is append-only, so test rows stay in it.
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { after, before, test } from 'node:test';
+import { ensureAdmin } from '../admin.js';
 import { createApp, STARTING_COINS } from '../app.js';
+import { backupConfig, backupIfDue } from '../backup.js';
 import { cleanup } from '../cleanup.js';
 import { addToLedger, applySchema, createPool, transaction } from '../db.js';
 import { ipKey } from '../rate-limit.js';
@@ -305,4 +313,128 @@ test('only admins can read the report', async () => {
   assert.equal(status, 200);
   assert.ok(body.sessions.some((r) => r.player === p.username && r.shots === 1));
   assert.ok(!JSON.stringify(body).includes('token') && !JSON.stringify(body).includes('scrypt'));
+});
+
+test('health check needs no session, and fails without the database', async () => {
+  assert.deepEqual(await call('GET', '/api/health'), { status: 200, body: { status: 'ok' } });
+  const broken = createPool('postgres://nobody@127.0.0.1:1/none');
+  const server = createApp(broken).listen(0, '127.0.0.1');
+  await new Promise((r) => server.once('listening', r));
+  servers.push(server);
+  const to = `http://127.0.0.1:${server.address().port}`;
+  assert.equal((await call('GET', '/api/health', undefined, { to })).status, 503);
+  await broken.end();
+});
+
+test('admin account from settings: created, unchanged, new password, taken name', async () => {
+  const name = newName();
+  const login = (password) => post('/api/login', { username: name, password });
+  const report = (token) => call('GET', '/api/admin/report', undefined, { token });
+  assert.equal(await ensureAdmin(pool, name, 'first password'), 'created');
+  const first = await login('first password');
+  assert.deepEqual([first.body.balance, (await report(first.body.token)).status], [1000, 200]);
+
+  assert.equal(await ensureAdmin(pool, name.toUpperCase(), 'first password'), 'unchanged');
+  assert.equal((await report(first.body.token)).status, 200); // a restart logs nobody out
+
+  assert.match(await ensureAdmin(pool, name, 'second password'), /updated/);
+  assert.equal((await report(first.body.token)).status, 401);
+  assert.equal((await login('first password')).status, 401);
+  assert.equal((await report((await login('second password')).body.token)).status, 200);
+
+  // A player who took the name first must not become the admin.
+  const squatter = await newPlayer();
+  assert.match(await ensureAdmin(pool, squatter.username, 'real password'), /updated/);
+  assert.equal((await report(squatter.token)).status, 401);
+  assert.equal((await post('/api/login', { username: squatter.username, password: PASSWORD })).status, 401);
+
+  await assert.rejects(ensureAdmin(pool, name, 'short'), /ADMIN_PASSWORD/);
+  const fresh = newName();
+  await Promise.all([1, 2, 3].map(() => ensureAdmin(pool, fresh, PASSWORD))); // two deploys booting at once
+  assert.equal((await post('/api/login', { username: fresh, password: PASSWORD })).status, 200);
+});
+
+test('CLIENT_IP_HEADER decides whose log-ins are counted', async () => {
+  const to = await listen();
+  const from = (ip) => fetch(`${to}/api/login`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Real-IP': ip }, body: '{}',
+  }).then((r) => r.status);
+  process.env.CLIENT_IP_HEADER = 'X-Real-IP';
+  try {
+    for (let i = 0; i < 5; i++) assert.equal(await from('203.0.113.1'), 400);
+    assert.equal(await from('203.0.113.1'), 429);
+    assert.equal(await from('203.0.113.2'), 400);
+  } finally {
+    delete process.env.CLIENT_IP_HEADER;
+  }
+});
+
+test('SESSION_SECRET keys the stored token hash', async () => {
+  const hash = async (secret) => {
+    const script = "import('./db.js').then((m) => console.log(m.hashToken('t')))";
+    const { stdout } = await promisify(execFile)(process.execPath, ['-e', script], { env: { ...process.env, SESSION_SECRET: secret } });
+    return stdout.trim();
+  };
+  const [none, a, b] = await Promise.all(['', 'a', 'b'].map(hash));
+  assert.equal(new Set([none, a, b]).size, 3);
+});
+
+test('backup settings are all or nothing', () => {
+  assert.equal(backupConfig({}), null);
+  assert.throws(() => backupConfig({ BACKUP_BUCKET: 'b' }), /BACKUP_ENDPOINT, BACKUP_ACCESS_KEY_ID/);
+});
+
+/** Just enough S3: HEAD and PUT of whole objects, kept in memory. */
+async function fakeBucket() {
+  const objects = new Map();
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const path = new URL(req.url, 'http://x').pathname;
+    if (req.method === 'PUT') objects.set(path, Buffer.concat(chunks));
+    res.writeHead(objects.has(path) ? 200 : 404).end();
+  }).listen(0, '127.0.0.1');
+  await new Promise((r) => server.once('listening', r));
+  servers.push(server);
+  return {
+    objects,
+    config: backupConfig({ BACKUP_ENDPOINT: `http://127.0.0.1:${server.address().port}`, BACKUP_BUCKET: 'b', BACKUP_ACCESS_KEY_ID: 'k', BACKUP_SECRET_ACCESS_KEY: 's' }),
+  };
+}
+
+test('backup: once a day, nothing stored on failure, and it restores', async () => {
+  const { objects, config } = await fakeBucket();
+  const url = process.env.TEST_DATABASE_URL;
+  await assert.rejects(backupIfDue(config, 'postgres://nobody@127.0.0.1:1/none'), /pg_dump failed/);
+  assert.equal(objects.size, 0);
+
+  const p = await newPlayer(777);
+  await shoot(p, 10);
+  const now = new Date('2030-01-02T00:30:00Z');
+  const stored = await backupIfDue(config, url, { now });
+  assert.equal(stored.key, 'fish-cannon/2030-01-02.dump');
+  assert.equal(await backupIfDue(config, url, { now }), null);
+  assert.ok(await backupIfDue(config, url, { now: new Date('2030-01-03T00:30:00Z') }));
+  assert.deepEqual([...objects.keys()], ['/b/fish-cannon/2030-01-02.dump', '/b/fish-cannon/2030-01-03.dump']);
+
+  const name = `restore_${randomUUID().slice(0, 8)}`;
+  const target = new URL(url);
+  target.pathname = `/${name}`;
+  const dir = await mkdtemp(join(tmpdir(), 'restore-'));
+  await pool.query(`CREATE DATABASE ${name}`);
+  const restored = createPool(target.href);
+  try {
+    const file = join(dir, 'db.dump');
+    await writeFile(file, objects.get('/b/fish-cannon/2030-01-02.dump'));
+    await promisify(execFile)('pg_restore', ['--no-owner', '--exit-on-error', `--dbname=${target.href}`, file]);
+    await applySchema(restored); // what the server does on boot
+    const { rows: [last] } = await restored.query('SELECT balance_after AS b FROM ledger WHERE player_id = $1 ORDER BY id DESC LIMIT 1', [p.id]);
+    assert.equal(last.b, 767);
+    assert.equal((await addToLedger(restored, p.id, 3, 'adjust', 'test')).balance, 770); // still playable
+    await assert.rejects(restored.query('DELETE FROM ledger'), /append-only/);
+  } finally {
+    await restored.end();
+    await pool.query(`DROP DATABASE ${name}`);
+    await rm(dir, { recursive: true, force: true });
+  }
 });
