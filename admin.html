@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#020b1c" />
+    <meta name="robots" content="noindex" />
+    <title>Fish Cannon admin</title>
+    <link rel="icon" href="data:," />
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 16px; background: #020b1c; color: #e8faff; font: 16px/1.45 system-ui, sans-serif; }
+      main, #login { max-width: 760px; margin: 0 auto; }
+      [hidden] { display: none !important; }
+      h1 { margin: 0; font-size: 24px; color: #ffd45e; }
+      p { margin: 0; color: #b5dcf0; }
+      header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+      button, input[type=text], input[type=password] { min-height: 44px; border-radius: 10px; font: inherit; }
+      button { padding: 0 16px; border: 1px solid #7fd0f280; background: none; color: inherit; cursor: pointer; }
+      :focus-visible { outline: 3px solid #7fd0f2; outline-offset: 2px; }
+      #login { display: grid; gap: 14px; max-width: 340px; margin-top: 15vh; }
+      #login label { display: grid; gap: 6px; }
+      #login input { width: 100%; padding: 0 14px; border: 1px solid #7fd0f280; background: #06203f; color: inherit; }
+      #login button { background: #ffd45e; color: #06203f; font-weight: 700; }
+      [role=alert] { color: #ffb4a8; }
+      .only { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+      .only input { width: 22px; height: 22px; }
+      ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+      li { padding: 14px 16px; border: 1px solid #7fd0f240; border-radius: 14px; background: #06203f; }
+      li.flagged { border-color: #ff8a7a; }
+      li h2 { margin: 0; font-size: 18px; overflow-wrap: anywhere; }
+      li .flag { margin-top: 4px; color: #ffb4a8; font-weight: 700; }
+      dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px 16px; margin: 12px 0 0; }
+      dt { color: #8fc9e6; font-size: 14px; }
+      dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <form id="login" hidden>
+      <h1>Fish Cannon admin</h1>
+      <label>Username <input name="username" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required /></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required /></label>
+      <div role="alert"></div>
+      <button value="login">Log in</button>
+    </form>
+    <main hidden>
+      <header><h1>Sessions</h1><button id="logout">Log out</button></header>
+      <p id="summary" role="status"></p>
+      <label class="only"><input type="checkbox" id="only" /> Flagged only</label>
+      <ul id="list"></ul>
+    </main>
+    <script type="module" src="/src/admin.ts"></script>
+  </body>
+</html>

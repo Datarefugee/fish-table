@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS players (
   password_hash text NOT NULL,
   created_at    timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE players ADD COLUMN IF NOT EXISTS is_admin boolean NOT NULL DEFAULT false;
 CREATE UNIQUE INDEX IF NOT EXISTS players_username_key ON players (lower(username));
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -69,16 +70,16 @@ CREATE TABLE IF NOT EXISTS shots (
   player_id  bigint NOT NULL REFERENCES players (id),
   session_id bigint NOT NULL, -- sessions.id; not a foreign key, as sessions are deleted when they expire
   bet        bigint NOT NULL CHECK (bet > 0),
-  -- Outcome, reported by the game once the shot lands. NULL hit = never reported.
+  -- Outcome, as reported by the game. species is NULL for a miss.
   species    text,
-  hit        boolean,
-  captured   boolean,
+  hit        boolean NOT NULL,
+  captured   boolean NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT shots_outcome_check CHECK (
-    (hit IS NULL AND species IS NULL AND captured IS NULL)
-    OR (NOT hit AND species IS NULL AND NOT captured)
-    OR (hit AND species IS NOT NULL AND captured IS NOT NULL))
+    (NOT hit AND species IS NULL AND NOT captured) OR (hit AND species IS NOT NULL))
 );
+-- Coins won, worked out by the server when the shot was stored.
+ALTER TABLE shots ADD COLUMN IF NOT EXISTS win bigint NOT NULL DEFAULT 0 CHECK (win >= 0);
 CREATE INDEX IF NOT EXISTS shots_player ON shots (player_id, id DESC);
 CREATE INDEX IF NOT EXISTS shots_session ON shots (session_id);
 
@@ -92,4 +93,6 @@ CREATE TABLE IF NOT EXISTS shot_requests (
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (player_id, key)
 );
+-- What was asked, so a key cannot be reused for a different shot.
+ALTER TABLE shot_requests ADD COLUMN IF NOT EXISTS outcome text NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS shot_requests_created ON shot_requests (created_at);

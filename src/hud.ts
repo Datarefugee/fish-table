@@ -10,6 +10,8 @@ const PANEL_X = 122;
 const PANEL_Y = HEIGHT - 104;
 const FONT = { fontFamily: 'system-ui, sans-serif', fontStyle: 'bold' };
 const DIM = 0.35;
+const COINS = '#fff3cf';
+const FLASH_TIME = 0.9; // seconds
 
 const format = (n: number) => n.toLocaleString('en-US');
 
@@ -32,6 +34,8 @@ export class Hud {
   private readonly offline: Phaser.GameObjects.Text;
   private debug?: Phaser.GameObjects.Text;
   private pulse = 0;
+  private flash = 0;
+  private corrections = 0;
 
   constructor(
     private readonly scene: Phaser.Scene,
@@ -45,14 +49,14 @@ export class Hud {
       .lineStyle(2, 0x7fd0f2, 0.45).strokeRoundedRect(20, 20, 250, 60, 30).strokeRoundedRect(WIDTH - 270, 20, 250, 60, 30);
     scene.add.image(52, 50, ATLAS, 'coin').setDepth(61);
     this.label(WIDTH - 248, 50, 'SHOTS', 20, '#8fc9e6').setOrigin(0, 0.5);
-    this.balance = this.label(250, 50, '', 32, '#fff3cf').setOrigin(1, 0.5);
+    this.balance = this.label(250, 50, '', 32, COINS).setOrigin(1, 0.5);
     this.shots = this.label(WIDTH - 42, 50, '', 28, '#e8faff').setOrigin(1, 0.5);
 
     this.label(WIDTH / 2, 38, wallet.username, 18, '#e8faff').setScale(Math.min(1, 14 / wallet.username.length));
     this.label(WIDTH / 2, 64, 'Log out', 18, '#8fc9e6').setPadding(24, 10).setInteractive({ useHandCursor: true })
       .once('pointerdown', () => {
         gunner.auto = false;
-        void Promise.race([wallet.flush(), new Promise((r) => setTimeout(r, 1500))]).then(signOut);
+        void Promise.race([wallet.settle(), new Promise((r) => setTimeout(r, 4000))]).then(signOut);
       });
     this.offline = this.label(WIDTH / 2, 130, 'Reconnecting…', 28, '#ffd45e').setVisible(false);
 
@@ -95,6 +99,13 @@ export class Hud {
     if (this.hitRate) this.debug?.setText(this.hitRate.summary());
     // setText() is a no-op when the string is unchanged.
     this.balance.setText(format(wallet.balance));
+    // Flash when the server's balance replaced the one on screen.
+    if (wallet.corrections !== this.corrections) {
+      this.corrections = wallet.corrections;
+      this.flash = FLASH_TIME;
+    }
+    this.flash = Math.max(0, this.flash - dt);
+    this.balance.setColor(Math.ceil(this.flash / 0.15) % 2 ? '#ff5a4a' : COINS);
     this.shots.setText(format(wallet.shotsFired));
     this.bet.setText(String(wallet.bet));
     this.up.setAlpha(wallet.canStep(1) ? 1 : DIM);

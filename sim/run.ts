@@ -8,6 +8,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { isMainThread, parentPort, Worker } from 'node:worker_threads';
+import calibration from '../src/calibration.json';
 import { Calibration, CAPTURE_CHANCES, captureChances } from '../src/capture';
 import { BET_STEPS, RTP, SPECIES, TIERS } from '../src/config';
 import { play, Player, PLAYERS, Result } from './play';
@@ -87,7 +88,7 @@ async function calibrate(batches: number): Promise<number[][]> {
   let previous: Calibration[] = [];
   // Each settled round is an independent estimate of norm; averaging the last few cuts the noise.
   const norms: number[][] = BET_STEPS.map(() => []);
-  let found: Calibration[] = BET_STEPS.map(() => ({ hitRate: 0, norm: 1, returnShare: [] }));
+  let found: Calibration[] = BET_STEPS.map(() => ({ hitRate: 0, norm: 1, returnShare: [], chances: [] }));
   for (let round = 0; round < ROUNDS; round++) {
     const chances = found.map((f) => captureChances(f.norm));
     const runs = await sessions(batches, CALIBRATE_SEED + round * 100_000, REFERENCE, chances);
@@ -99,6 +100,7 @@ async function calibrate(batches: number): Promise<number[][]> {
         hitRate: sum(t.hits) / t.shots,
         norm: found[step].norm * (RTP / rtp),
         returnShare: returns(t, chances[step]).map((v) => v / rtp),
+        chances: chances[step],
       };
     });
     found.forEach((f, step) => norms[step].push(f.norm));
@@ -109,9 +111,12 @@ async function calibrate(batches: number): Promise<number[][]> {
   if (!moved.every((d) => d < SETTLED)) {
     throw new Error(`Calibration has not settled: hit rate moved ${moved.map((d) => d.toFixed(4)).join(', ')} between rounds ${ROUNDS - 1} and ${ROUNDS} (limit ${SETTLED}). calibration.json was not changed.`);
   }
-  const steps = found.map((f, step) => ({ hitRate: +f.hitRate.toFixed(5), norm: +(sum(norms[step].slice(-AVERAGED)) / AVERAGED).toFixed(5), returnShare: f.returnShare.map((v) => +v.toFixed(5)) }));
+  const steps = found.map((f, step) => {
+    const norm = +(sum(norms[step].slice(-AVERAGED)) / AVERAGED).toFixed(5);
+    return { hitRate: +f.hitRate.toFixed(5), norm, returnShare: f.returnShare.map((v) => +v.toFixed(5)), chances: captureChances(norm) };
+  });
   writeFileSync('src/calibration.json', JSON.stringify({ steps }, null, 2) + '\n');
-  return steps.map((s) => captureChances(s.norm));
+  return steps.map((s) => s.chances);
 }
 
 const pct = (v: number, d = 1) => `${(v * 100).toFixed(d)}%`;
@@ -120,6 +125,8 @@ async function main(): Promise<void> {
   const at = process.argv.indexOf('--batches');
   const batches = at > 0 ? Number(process.argv[at + 1]) : 16;
   if (!Number.isInteger(batches) || batches < 2) throw new Error('--batches must be a whole number, 2 or more');
+  const stale = calibration.steps.some((s) => captureChances(s.norm).some((p, i) => Math.abs(p - s.chances[i]) > 1e-9));
+  if (stale && !process.argv.includes('--calibrate')) throw new Error('src/calibration.json does not match the fish settings. Run: npm run calibrate');
   const chances = process.argv.includes('--calibrate') ? await calibrate(batches) : CAPTURE_CHANCES.map((c) => [...c]);
 
   const measure = async (player: Player, seed: number, count: number) => (await sessions(count, seed, player, chances)).map((rs, step) => {

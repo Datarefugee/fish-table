@@ -8,9 +8,11 @@ export interface Balance {
 }
 export interface Account extends Balance {
   username: string;
+  /** Capture chance per roll, [bet step][species]. */
+  chances: number[][];
 }
 
-/** The server answered, with an error. Anything else thrown here means it could not be reached. */
+/** The server answered with an error. Anything else thrown here means it could not be reached. */
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, readonly body: Partial<Balance>) {
     super(code);

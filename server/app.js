@@ -1,26 +1,21 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { addToLedger, createSession, getBalance, hashToken, RETENTION, transaction } from './db.js';
 import { checkPassword, hashPassword } from './password.js';
 import { ipKey, rateLimit } from './rate-limit.js';
-
-const shared = (name) => JSON.parse(readFileSync(new URL(`../src/${name}`, import.meta.url), 'utf8'));
-/** Shared with the game. */
-export const BET_STEPS = shared('bet-steps.json');
-export const MULTIPLIERS = shared('multipliers.json');
+import { sessionReport } from './report.js';
+import { BET_STEPS, CHANCES, MULTIPLIERS } from './rules.js';
 
 export const STARTING_COINS = 1000;
 export const LIMITS = {
   shot: { limit: 40, windowMs: 1000 }, // per player
-  result: { limit: 40, windowMs: 1000 }, // per player
   login: { limit: 5, windowMs: 60_000 }, // per IP, sign-ups and log-ins together
 };
 
 const USERNAME = /^[A-Za-z0-9_-]{3,32}$/;
 const PASSWORD_LENGTH = [8, 200];
 const MAX_KEY_LENGTH = 200;
-const MAX_RESULTS = 50;
 const GAME = fileURLToPath(new URL('../dist', import.meta.url));
 
 const bearer = (req) => /^Bearer (\S+)$/i.exec(req.get('Authorization') ?? '')?.[1];
@@ -55,7 +50,7 @@ export function createApp(pool, limits = LIMITS) {
       );
       if (!player) return;
       const balance = await addToLedger(db, player.id, STARTING_COINS, 'adjust', 'starting coins');
-      return { token: await createSession(db, player.id), username: player.username, ...balance };
+      return { token: await createSession(db, player.id), username: player.username, ...balance, chances: CHANCES };
     });
     if (!created) return res.status(409).json({ error: 'username_taken' });
     res.status(201).json(created);
@@ -72,7 +67,7 @@ export function createApp(pool, limits = LIMITS) {
       return res.status(401).json({ error: 'wrong_username_or_password' });
     }
     const token = await createSession(pool, player.id);
-    res.json({ token, username: player.username, ...(await getBalance(pool, player.id)) });
+    res.json({ token, username: player.username, ...(await getBalance(pool, player.id)), chances: CHANCES });
   });
 
   // Every /api route below this line needs a session.
@@ -82,7 +77,7 @@ export function createApp(pool, limits = LIMITS) {
       ? await pool.query(
         `UPDATE sessions s SET last_seen = now() FROM players p
          WHERE s.token = $1 AND p.id = s.player_id AND s.last_seen > now() - $2::interval
-         RETURNING p.id, p.username, s.id AS session_id`,
+         RETURNING p.id, p.username, p.is_admin, s.id AS session_id`,
         [hashToken(token), RETENTION],
       )
       : { rows: [] };
@@ -92,7 +87,7 @@ export function createApp(pool, limits = LIMITS) {
   });
 
   app.get('/api/me', async (req, res) => {
-    res.json({ username: req.player.username, ...(await getBalance(pool, req.player.id)) });
+    res.json({ username: req.player.username, ...(await getBalance(pool, req.player.id)), chances: CHANCES });
   });
 
   app.post('/api/logout', async (req, res) => {
@@ -100,29 +95,30 @@ export function createApp(pool, limits = LIMITS) {
     res.json({});
   });
 
+  // One finished shot. Anything else in the body, such as a payout, is ignored.
   app.post('/api/shot', perPlayer(limits.shot), async (req, res) => {
-    const bet = req.body?.bet;
-    // Strict match: only the exact numbers in BET_STEPS. The step is ours, never the client's.
-    const step = BET_STEPS.indexOf(bet);
-    if (step < 0) return res.status(400).json({ error: 'invalid_bet' });
+    const { bet, species = null, hit, captured } = req.body ?? {};
+    // Strict match: only the exact numbers in BET_STEPS.
+    if (!BET_STEPS.includes(bet)) return res.status(400).json({ error: 'invalid_bet' });
+    const known = species === null || (typeof species === 'string' && Object.hasOwn(MULTIPLIERS, species));
+    if (!known || typeof hit !== 'boolean' || typeof captured !== 'boolean' || hit !== (species !== null) || (captured && !hit)) {
+      return res.status(400).json({ error: 'invalid_outcome' });
+    }
     const key = req.get('Idempotency-Key');
     if (!key || key.length > MAX_KEY_LENGTH) return res.status(400).json({ error: 'invalid_idempotency_key' });
 
-    const { status, response } = await transaction(pool, (db) => shoot(db, req.player, key, bet, step));
+    const { status, response } = await transaction(pool, (db) => shoot(db, req.player, key, { bet, species, hit, captured }));
     res.status(status).json(response);
   });
 
-  app.post('/api/results', perPlayer(limits.result), async (req, res) => {
-    const results = req.body?.results;
-    if (!Array.isArray(results) || results.length > MAX_RESULTS || !results.every(isResult)) {
-      return res.status(400).json({ error: 'invalid_results' });
-    }
-    res.json(await transaction(pool, (db) => saveResults(db, req.player.id, results)));
+  app.get('/api/admin/report', async (req, res) => {
+    if (!req.player.is_admin) return res.status(403).json({ error: 'not_admin' });
+    res.json({ sessions: await sessionReport(pool) });
   });
 
   app.use('/api', (_req, res) => res.status(404).json({ error: 'not_found' }));
   // The built game, when there is one (`npm run build`).
-  if (existsSync(GAME)) app.use(express.static(GAME));
+  if (existsSync(GAME)) app.use(express.static(GAME, { extensions: ['html'] }));
   app.use((_req, res) => res.status(404).json({ error: 'not_found' }));
 
   app.use((err, _req, res, next) => {
@@ -139,14 +135,23 @@ export function createApp(pool, limits = LIMITS) {
 /** One request at a time per player, so the checks that follow cannot race. */
 const lockPlayer = (db, playerId) => db.query('SELECT 1 FROM players WHERE id = $1 FOR UPDATE', [playerId]);
 
-/** Runs inside a transaction. Refusals are remembered too, so a retry can never turn into a late charge. */
-async function shoot(db, player, key, bet, step) {
+/**
+ * Debits the bet, credits any win and stores the shot, all in one transaction.
+ * Refusals are remembered too, so a retry can never turn into a late charge.
+ *
+ * The outcome is the browser's claim: this checks that it is possible, not that
+ * it is true. report.js shows sessions whose claims look unlikely.
+ */
+async function shoot(db, player, key, { bet, species, hit, captured }) {
   await lockPlayer(db, player.id);
+  const outcome = `${species ?? 'miss'}:${captured}`;
   const { rows: [prior] } = await db.query(
-    'SELECT bet, status, response FROM shot_requests WHERE player_id = $1 AND key = $2',
+    'SELECT bet, outcome, status, response FROM shot_requests WHERE player_id = $1 AND key = $2',
     [player.id, key],
   );
-  if (prior) return prior.bet === bet ? prior : { status: 422, response: { error: 'idempotency_key_reused' } };
+  if (prior) {
+    return prior.bet === bet && prior.outcome === outcome ? prior : { status: 422, response: { error: 'idempotency_key_reused' } };
+  }
 
   let status, response;
   const now = await getBalance(db, player.id);
@@ -154,38 +159,20 @@ async function shoot(db, player, key, bet, step) {
     status = 402;
     response = { error: 'insufficient_balance', ...now };
   } else {
+    const win = captured ? bet * MULTIPLIERS[species] : 0;
     const { rows: [shot] } = await db.query(
-      'INSERT INTO shots (player_id, session_id, bet) VALUES ($1, $2, $3) RETURNING id',
-      [player.id, player.session_id, bet],
+      `INSERT INTO shots (player_id, session_id, bet, species, hit, captured, win)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+      [player.id, player.session_id, bet, species, hit, captured, win],
     );
+    let after = await addToLedger(db, player.id, -bet, 'shot', `shot ${shot.id}`);
+    if (win) after = await addToLedger(db, player.id, win, 'win', `shot ${shot.id}: ${species}`);
     status = 200;
-    response = { shot_id: shot.id, bet_step: step, ...(await addToLedger(db, player.id, -bet, 'shot', `shot ${shot.id}`)) };
+    response = { shot_id: shot.id, win, ...after };
   }
   await db.query(
-    'INSERT INTO shot_requests (player_id, key, bet, status, response) VALUES ($1, $2, $3, $4, $5)',
-    [player.id, key, bet, status, JSON.stringify(response)],
+    'INSERT INTO shot_requests (player_id, key, bet, outcome, status, response) VALUES ($1, $2, $3, $4, $5, $6)',
+    [player.id, key, bet, outcome, status, JSON.stringify(response)],
   );
   return { status, response };
-}
-
-/** { shot_id, species, captured }; species is null for a miss. */
-const isResult = (r) => Number.isSafeInteger(r?.shot_id) && typeof r.captured === 'boolean'
-  && (r.species === null ? !r.captured : typeof r.species === 'string' && Object.hasOwn(MULTIPLIERS, r.species));
-
-/**
- * Stores outcomes the game reports and credits wins. Each shot takes one outcome,
- * so repeating a request is harmless. Captures are still decided in the browser:
- * this trusts the claim, and report.js shows sessions whose claims look unlikely.
- */
-async function saveResults(db, playerId, results) {
-  await lockPlayer(db, playerId);
-  for (const { shot_id: id, species, captured } of results) {
-    const { rows: [shot] } = await db.query(
-      `UPDATE shots SET species = $3, hit = $4, captured = $5
-       WHERE id = $1 AND player_id = $2 AND hit IS NULL RETURNING bet`,
-      [id, playerId, species, species !== null, captured],
-    );
-    if (shot && captured) await addToLedger(db, playerId, shot.bet * MULTIPLIERS[species], 'win', `shot ${id}: ${species}`);
-  }
-  return getBalance(db, playerId);
 }

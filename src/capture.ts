@@ -9,6 +9,8 @@ export interface Calibration {
   norm: number;
   /** Fraction of the return that comes from each species, in SPECIES order. The server's report uses it. */
   returnShare: number[];
+  /** captureChances(norm), stored so that the server can hand it to the game. */
+  chances: number[];
 }
 
 /**
@@ -30,4 +32,4 @@ export function captureChances(norm: number): number[] {
 }
 
 /** CAPTURE_CHANCES[betStep][speciesIndex]. Regenerate with `npm run calibrate`. */
-export const CAPTURE_CHANCES: readonly number[][] = calibration.steps.map((s) => captureChances(s.norm));
+export const CAPTURE_CHANCES: readonly number[][] = calibration.steps.map((s) => s.chances);

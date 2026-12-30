@@ -56,9 +56,9 @@ export class GameScene extends Phaser.Scene {
       hit: (shot, fish, captured) => this.onHit(shot, fish, captured),
       miss: (shot) => {
         this.hitRate.record(shot.step, false);
-        this.wallet.report(this.tickets.get(shot)!, null, false);
+        this.wallet.resolve(this.tickets.get(shot)!, null, false);
       },
-    });
+    }, Math.random, this.wallet.chances);
     this.gunner = new Gunner(this.world);
 
     this.background = new Background(this);
@@ -110,7 +110,7 @@ export class GameScene extends Phaser.Scene {
     this.fire();
   }
 
-  /** One shot along the current aim. The server is asked to debit the bet only if a projectile really leaves the barrel. */
+  /** One shot along the current aim. The bet is taken only if a projectile really leaves the barrel. */
   private fire(): void {
     const now = performance.now();
     if (now - this.lastShotAt < MIN_SHOT_INTERVAL || !this.wallet.canFire) return;
@@ -121,7 +121,7 @@ export class GameScene extends Phaser.Scene {
     this.lastShotAt = now;
     gunner.fired();
     const shot = world.shots[slot];
-    this.tickets.set(shot, this.wallet.payForShot());
+    this.tickets.set(shot, this.wallet.fire());
     this.projectiles[slot].appear();
     this.cannon.kick(gunner.angle);
     this.effects.muzzle(shot.x, shot.y, gunner.step);
@@ -131,13 +131,12 @@ export class GameScene extends Phaser.Scene {
     const sprite = this.fish[this.world.fish.indexOf(fish)];
     this.hitRate.record(shot.step, true);
     this.effects.hit(shot.x, shot.y);
-    const ticket = this.tickets.get(shot)!;
-    this.wallet.report(ticket, fish.species.id, captured);
+    const win = this.wallet.resolve(this.tickets.get(shot)!, fish.species, captured);
     if (!captured) {
       sprite.flashHit();
       return;
     }
-    this.effects.capture(sprite, ticket.bet * fish.species.multiplier);
+    this.effects.capture(sprite, win);
   }
 
   update(_time: number, delta: number): void {

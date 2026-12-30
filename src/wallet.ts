@@ -1,53 +1,60 @@
 import { Account, api, ApiError, Balance, newKey } from './api';
-import { BET_STEPS } from './config';
+import { BET_STEPS, Species } from './config';
 
-/** Stop firing while this many shots wait for the server. */
+/** Stop firing while this many finished shots wait for the server. */
 const MAX_WAITING = 30;
-const REPORT_INTERVAL = 200; // ms
-const REPORT_BATCH = 50; // the server's maximum
 const RETRY_FIRST = 250; // ms, doubling up to:
 const RETRY_MAX = 4000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** One shot, from leaving the barrel to its outcome being stored. */
+/** One shot, from leaving the barrel until the server has stored it. */
 export interface Ticket {
   readonly bet: number;
-  id?: number;
-  outcome?: { species: string | null; captured: boolean };
+  readonly key: string;
+  win: number;
+  outcome?: { species: string | null; hit: boolean; captured: boolean };
 }
 
 /**
- * Shows the server's balance and picks the bet. The server debits every shot and
- * credits every win; here, only bets it has not answered yet are taken off early.
+ * Shows the player's coins and picks the bet. The server owns the balance: results
+ * show at once, but what is on screen is always the server's figure plus the shots
+ * it has not answered yet. If the two ever disagree, the server's figure is taken.
  */
 export class Wallet {
   shotsFired = 0;
   readonly username: string;
+  /** Capture chances for this session, from the server. */
+  readonly chances: number[][];
   /** False while requests are failing and being retried. */
   online = true;
-  private confirmed: Balance;
+  /** Counts the times the display had to be corrected. The HUD flashes when it changes. */
+  corrections = 0;
+  /** Balance counting only shots the server has answered. */
+  private settled: number;
+  /** Newest balance the server has sent. */
+  private latest: Balance;
   private index = 0;
-  private waiting = 0;
-  private waitingBets = 0;
-  private finished: Ticket[] = [];
-  private sending: Ticket[] = [];
-  private timer = 0;
+  /** Bets and wins of shots in the air or waiting for an answer. */
+  private openBets = 0;
+  private openWins = 0;
+  private readonly posting = new Set<Ticket>();
+  private syncing?: Promise<void>;
 
   constructor(account: Account, private readonly signedOut: () => void) {
     this.username = account.username;
-    this.confirmed = account;
-    // Last chance to save outcomes when the page closes. Reporting one twice is harmless.
+    this.chances = account.chances;
+    this.latest = account;
+    this.settled = account.balance;
+    // Last chance to deliver when the page closes. The key makes a repeat harmless.
     addEventListener('pagehide', () => {
-      const all = [...this.sending, ...this.finished];
-      for (let i = 0; i < all.length; i += REPORT_BATCH) {
-        api('results', payload(all.slice(i, i + REPORT_BATCH)), { keepalive: true }).catch(() => {});
-      }
+      for (const t of this.posting) api('shot', body(t), { key: t.key, keepalive: true }).catch(() => {});
     });
   }
 
   get balance(): number {
-    return Math.max(0, this.confirmed.balance - this.waitingBets);
+    // Briefly below zero only if the server is about to refuse shots already in the air.
+    return Math.max(0, this.settled - this.openBets + this.openWins);
   }
 
   /** Index of the current bet, which is also the cannon tier. */
@@ -59,12 +66,13 @@ export class Wallet {
     return BET_STEPS[this.index];
   }
 
+  /** Wins count only once the server has confirmed them. */
   get canAfford(): boolean {
-    return this.balance >= this.bet;
+    return this.settled - this.openBets >= this.bet;
   }
 
   get canFire(): boolean {
-    return this.canAfford && this.online && this.waiting < MAX_WAITING;
+    return this.canAfford && this.online && !this.syncing && this.posting.size < MAX_WAITING;
   }
 
   canStep(by: 1 | -1): boolean {
@@ -75,78 +83,90 @@ export class Wallet {
     if (this.canStep(by)) this.index += by;
   }
 
-  /** Asks the server to debit one shot. Callers check `canFire` first. */
-  payForShot(): Ticket {
-    const ticket: Ticket = { bet: this.bet };
+  /** Takes the bet off the display. Callers check `canFire` first. */
+  fire(): Ticket {
+    const ticket: Ticket = { bet: this.bet, key: newKey(), win: 0 };
     this.shotsFired++;
-    void this.debit(ticket);
+    this.openBets += ticket.bet;
     return ticket;
   }
 
-  /** Tells the server how a shot ended. `species` is null for a miss. */
-  report(ticket: Ticket, species: string | null, captured: boolean): void {
-    ticket.outcome = { species, captured };
-    this.queue(ticket);
+  /** Call the moment a shot hits a fish or is lost (`species` null). Shows and returns the win, and tells the server. */
+  resolve(ticket: Ticket, species: Species | null, captured: boolean): number {
+    ticket.outcome = { species: species?.id ?? null, hit: species !== null, captured };
+    ticket.win = species && captured ? ticket.bet * species.multiplier : 0;
+    this.openWins += ticket.win;
+    void this.post(ticket);
+    return ticket.win;
   }
 
-  /** Sends everything still queued. */
-  async flush(): Promise<void> {
-    if (this.sending.length) return;
-    while (this.finished.length) {
-      this.sending = this.finished.splice(0, REPORT_BATCH);
-      const answer = await this.send<Balance>('results', payload(this.sending));
-      this.sending = [];
-      if (answer) this.accept(answer);
+  /** Resolves when no shot is in the air or unanswered. */
+  async settle(): Promise<void> {
+    while (this.openBets > 0) await sleep(50);
+  }
+
+  private async post(ticket: Ticket): Promise<void> {
+    this.posting.add(ticket);
+    while (this.syncing) await this.syncing;
+    const answer = await this.send<Balance & { win: number }>('shot', body(ticket), ticket.key);
+    this.posting.delete(ticket);
+    this.openBets -= ticket.bet;
+    this.openWins -= ticket.win;
+    if (!answer) {
+      this.resync();
+      return;
     }
+    // The server works out the win itself; that figure counts, not ours.
+    this.settled += answer.win - ticket.bet;
+    if (answer.ledger_id > this.latest.ledger_id) this.latest = answer;
+    if (!this.posting.size && !this.syncing) this.correct(this.latest);
   }
 
-  private async debit(ticket: Ticket): Promise<void> {
-    this.waiting++;
-    this.waitingBets += ticket.bet;
-    // The key makes retries safe: the server charges it once however often it arrives.
-    const answer = await this.send<Balance & { shot_id: number }>('shot', { bet: ticket.bet }, newKey());
-    this.waiting--;
-    this.waitingBets -= ticket.bet;
-    if (!answer) return;
-    this.accept(answer);
-    ticket.id = answer.shot_id;
-    this.queue(ticket);
+  /** After a refusal: pause, let the requests already sent finish, then take the server's balance. */
+  private resync(): void {
+    this.syncing ??= (async () => {
+      while (this.sent > 0) await sleep(20);
+      const account = await this.send<Account>('me');
+      if (account) this.correct(account, true);
+      this.syncing = undefined;
+    })();
   }
 
-  private queue(ticket: Ticket): void {
-    if (ticket.id === undefined || !ticket.outcome) return;
-    this.finished.push(ticket);
-    this.timer ||= window.setTimeout(() => {
-      this.timer = 0;
-      void this.flush();
-    }, REPORT_INTERVAL);
+  private correct(server: Balance, always = false): void {
+    this.latest = server;
+    if (server.balance === this.settled && !always) return;
+    this.settled = server.balance;
+    this.corrections++;
   }
 
-  /** Answers can arrive out of order; only a newer ledger row may change the balance. */
-  private accept({ balance, ledger_id }: Balance): void {
-    if (ledger_id >= this.confirmed.ledger_id) this.confirmed = { balance, ledger_id };
-  }
+  /** Shots sent and not yet answered. */
+  private sent = 0;
 
-  /** Retries until the server answers. Returns undefined if it refused. */
-  private async send<T>(path: string, body: unknown, key?: string): Promise<T | undefined> {
-    for (let delay = RETRY_FIRST; ; delay = Math.min(delay * 2, RETRY_MAX)) {
-      try {
-        const answer = await api<T>(path, body, { key });
-        this.online = true;
-        return answer;
-      } catch (err) {
-        if (err instanceof ApiError && err.status < 500 && err.status !== 429) {
+  /** Retries with the same key until the server answers. Returns undefined if it refused. */
+  private async send<T>(path: string, data?: unknown, key?: string): Promise<T | undefined> {
+    if (key) this.sent++;
+    try {
+      for (let delay = RETRY_FIRST; ; delay = Math.min(delay * 2, RETRY_MAX)) {
+        try {
+          const answer = await api<T>(path, data, { key });
           this.online = true;
-          if (err.status === 401) this.signedOut();
-          else if (err.status === 402) this.accept(err.body as Balance);
-          else console.error(`[server] ${path} refused: ${err.code}`);
-          return undefined;
+          return answer;
+        } catch (err) {
+          if (err instanceof ApiError && err.status < 500 && err.status !== 429) {
+            this.online = true;
+            if (err.status === 401) this.signedOut();
+            else console.warn(`[server] ${path} refused: ${err.status} ${err.code}`);
+            return undefined;
+          }
+          // 429 means "later", not "no": the shot still counts.
+          if (!(err instanceof ApiError && err.status === 429)) this.online = false;
+          await sleep(delay);
         }
-        if (!(err instanceof ApiError && err.status === 429)) this.online = false;
-        await sleep(delay);
       }
+    } finally {
+      if (key) this.sent--;
     }
   }
 }
 
-const payload = (tickets: Ticket[]) => ({ results: tickets.map((t) => ({ shot_id: t.id, ...t.outcome })) });
+const body = (t: Ticket) => ({ bet: t.bet, ...t.outcome });

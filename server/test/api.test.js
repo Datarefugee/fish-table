@@ -3,11 +3,12 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, before, test } from 'node:test';
-import { BET_STEPS, createApp, MULTIPLIERS, STARTING_COINS } from '../app.js';
+import { createApp, STARTING_COINS } from '../app.js';
 import { cleanup } from '../cleanup.js';
 import { addToLedger, applySchema, createPool, transaction } from '../db.js';
 import { ipKey } from '../rate-limit.js';
 import { sessionReport } from '../report.js';
+import { BET_STEPS, CHANCES, MULTIPLIERS } from '../rules.js';
 
 if (!process.env.TEST_DATABASE_URL) throw new Error('Set TEST_DATABASE_URL to a throwaway database');
 
@@ -26,7 +27,7 @@ before(async () => {
   pool = createPool(process.env.TEST_DATABASE_URL);
   await applySchema(pool);
   await applySchema(pool); // must be repeatable
-  base = await listen({ shot: NONE, result: NONE, login: NONE });
+  base = await listen({ shot: NONE, login: NONE });
 });
 after(async () => {
   for (const s of servers) {
@@ -60,8 +61,9 @@ async function newPlayer(coins = STARTING_COINS) {
   if (coins !== STARTING_COINS) await addToLedger(pool, id, coins - STARTING_COINS, 'adjust', 'test');
   return { username, token: body.token, id };
 }
-const shoot = (p, bet, key = randomUUID()) => post('/api/shot', { bet }, { token: p.token, key });
-const report = (p, results) => post('/api/results', { results }, { token: p.token });
+const MISS = { species: null, hit: false, captured: false };
+const caught = (species) => ({ species, hit: true, captured: true });
+const shoot = (p, bet, key = randomUUID(), outcome = MISS) => post('/api/shot', { bet, ...outcome }, { token: p.token, key });
 const balance = async (p) => (await call('GET', '/api/me', undefined, { token: p.token })).body.balance;
 const count = async (table, id) => (await pool.query(`SELECT count(*) AS n FROM ${table} WHERE player_id = $1`, [id])).rows[0].n;
 
@@ -104,29 +106,38 @@ test('same new username requested at once creates one player', async () => {
 
 test('every game route requires a session', async () => {
   for (const token of [undefined, 'bad']) {
-    assert.equal((await call('GET', '/api/me', undefined, { token })).status, 401);
-    for (const path of ['/api/shot', '/api/results', '/api/logout']) assert.equal((await post(path, {}, { token, key: 'k' })).status, 401);
+    for (const path of ['/api/me', '/api/admin/report']) assert.equal((await call('GET', path, undefined, { token })).status, 401);
+    for (const path of ['/api/shot', '/api/logout']) assert.equal((await post(path, {}, { token, key: 'k' })).status, 401);
   }
 });
 
 test('shot requires a valid bet and a key', async () => {
   const p = await newPlayer();
-  assert.equal((await post('/api/shot', { bet: 1 }, { token: p.token })).status, 400);
+  assert.equal((await post('/api/shot', { bet: 1, ...MISS }, { token: p.token })).status, 400);
   assert.equal((await shoot(p, 1, 'x'.repeat(201))).status, 400);
   for (const bet of [0, -5, 1.5, 3, 4, 21, 100, '10', [10], true, null, undefined, 1e300]) assert.equal((await shoot(p, bet)).status, 400);
   assert.equal((await post('/api/shot', '{bad', { token: p.token, key: 'k' })).status, 400);
   assert.equal(await count('shots', p.id), 0);
 });
 
-test('shot debits the ledger and derives the bet step itself', async () => {
+test('a miss debits the bet at every step', async () => {
   const p = await newPlayer();
   let expected = 1000;
-  for (const [step, bet] of BET_STEPS.entries()) {
-    const r = await post('/api/shot', { bet, bet_step: 99 }, { token: p.token, key: `b${bet}` });
+  for (const bet of BET_STEPS) {
+    const r = await shoot(p, bet);
     expected -= bet;
-    assert.deepEqual([r.status, r.body.bet_step, r.body.balance], [200, step, expected]);
+    assert.deepEqual([r.status, r.body.win, r.body.balance], [200, 0, expected]);
   }
   assert.equal(await count('shots', p.id), BET_STEPS.length);
+});
+
+test('signup, login and me all serve the calibrated capture chances', async () => {
+  const p = await newPlayer();
+  const login = await post('/api/login', { username: p.username, password: PASSWORD });
+  const me = await call('GET', '/api/me', undefined, { token: p.token });
+  for (const r of [login, me]) assert.deepEqual(r.body.chances, CHANCES);
+  assert.deepEqual([CHANCES.length, ...CHANCES.map((c) => c.length)], [5, 6, 6, 6, 6, 6]);
+  assert.ok(CHANCES.flat().every((c) => c > 0 && c <= 1));
 });
 
 test('insufficient balance is refused, and stays refused for that key', async () => {
@@ -147,6 +158,7 @@ test('duplicate keys return the first result and charge once', async () => {
   assert.deepEqual(await shoot(p, 10, 'same'), all[0]); // original result, not today's balance
   assert.equal(await count('shots', p.id), 2);
   assert.equal((await shoot(p, 20, 'same')).status, 422);
+  assert.equal((await shoot(p, 10, 'same', caught('dragon'))).status, 422); // no second try at the outcome
   const other = await newPlayer(100);
   assert.equal((await shoot(other, 10, 'same')).body.balance, 90); // keys are per player
 });
@@ -159,40 +171,42 @@ test('concurrent shots cannot overspend', async () => {
   assert.equal(all.filter((r) => r.status === 402).length, 40);
 });
 
-test('results are logged, and captures win bet x multiplier exactly once', async () => {
+test('the server works out the win itself, once, and stores the outcome', async () => {
   const p = await newPlayer(1000);
-  const ids = [];
-  for (let i = 0; i < 3; i++) ids.push((await shoot(p, 10)).body.shot_id);
-  const results = [
-    { shot_id: ids[0], species: null, captured: false },
-    { shot_id: ids[1], species: 'turtle', captured: false },
-    { shot_id: ids[2], species: 'shark', captured: true },
-  ];
-  assert.equal((await report(p, results)).body.balance, 970 + 10 * MULTIPLIERS.shark);
-  const { rows } = await pool.query('SELECT species, hit, captured FROM shots WHERE player_id = $1 ORDER BY id', [p.id]);
+  await shoot(p, 10);
+  await shoot(p, 10, 'hit', { species: 'turtle', hit: true, captured: false });
+  // A payout in the request changes nothing.
+  const send = () => shoot(p, 10, 'catch', { ...caught('shark'), win: 99999, payout: 99999, delta: 99999 });
+  const all = await Promise.all(Array.from({ length: 10 }, send));
+  for (const r of all) assert.deepEqual([r.status, r.body.win, r.body.balance], [200, 500, 970 + 500]);
+  assert.equal(await balance(p), 970 + 500);
+  const { rows } = await pool.query('SELECT bet, species, hit, captured, win FROM shots WHERE player_id = $1 ORDER BY id', [p.id]);
   assert.deepEqual(rows, [
-    { species: null, hit: false, captured: false },
-    { species: 'turtle', hit: true, captured: false },
-    { species: 'shark', hit: true, captured: true },
+    { bet: 10, species: null, hit: false, captured: false, win: 0 },
+    { bet: 10, species: 'turtle', hit: true, captured: false, win: 0 },
+    { bet: 10, species: 'shark', hit: true, captured: true, win: 500 },
   ]);
-  // Repeats, at once or with a better story, change nothing.
-  await Promise.all(Array.from({ length: 10 }, () => report(p, results)));
-  await report(p, [{ shot_id: ids[0], species: 'dragon', captured: true }]);
-  assert.equal(await balance(p), 970 + 10 * MULTIPLIERS.shark);
+  const ledger = await pool.query("SELECT kind, delta FROM ledger WHERE player_id = $1 AND kind <> 'adjust' ORDER BY id", [p.id]);
+  assert.deepEqual(ledger.rows.map((r) => [r.kind, r.delta]), [['shot', -10], ['shot', -10], ['shot', -10], ['win', 500]]);
 });
 
-test("nobody can report another player's shot or a malformed result", async () => {
-  const [a, b] = [await newPlayer(), await newPlayer()];
-  const { shot_id } = (await shoot(a, 20)).body;
-  await report(b, [{ shot_id, species: 'dragon', captured: true }]);
-  assert.deepEqual([await balance(a), await balance(b)], [980, 1000]);
-  const ok = { shot_id, species: 'minnow', captured: true };
-  for (const bad of [{ ...ok, species: 'whale' }, { ...ok, species: 'toString' }, { ...ok, species: null }, { ...ok, captured: 1 }, { ...ok, shot_id: '1' }, null]) {
-    assert.equal((await report(a, [ok, bad])).status, 400);
-  }
-  assert.equal((await report(a, Array(51).fill(ok))).status, 400);
-  assert.equal((await post('/api/results', {}, { token: a.token })).status, 400);
-  assert.equal(await balance(a), 980); // a bad batch saves none of it
+test('a win cannot pay for its own bet, and every species pays its multiplier', async () => {
+  const poor = await newPlayer(19);
+  assert.equal((await shoot(poor, 20, 'k', caught('dragon'))).status, 402);
+  assert.equal(await balance(poor), 19);
+  const p = await newPlayer(1000);
+  for (const [species, m] of Object.entries(MULTIPLIERS)) assert.equal((await shoot(p, 5, species, caught(species))).body.win, 5 * m);
+});
+
+test('impossible outcomes are refused', async () => {
+  const p = await newPlayer();
+  const ok = caught('minnow');
+  for (const bad of [
+    { ...ok, species: 'whale' }, { ...ok, species: 'toString' }, { ...ok, species: 0 }, { ...ok, species: ['minnow'] },
+    { ...ok, species: null }, { ...ok, hit: false }, { ...ok, captured: 1 }, { ...ok, hit: undefined },
+    { species: null, hit: false, captured: true }, { species: null, hit: true, captured: false },
+  ]) assert.equal((await shoot(p, 1, 'k', bad)).status, 400, JSON.stringify(bad));
+  assert.equal(await balance(p), 1000);
 });
 
 test('raw concurrent ledger writes keep a consistent running balance', async () => {
@@ -238,7 +252,7 @@ test('expired sessions are refused, then deleted; old shot requests are pruned',
 test('real limits: 40 shots a second per player, 5 log-ins a minute per IP', async () => {
   const [a, b] = [await newPlayer(1000), await newPlayer(1000)];
   const to = await listen();
-  const fire = (p, key = randomUUID()) => post('/api/shot', { bet: 1 }, { token: p.token, key, to });
+  const fire = (p, key = randomUUID()) => post('/api/shot', { bet: 1, ...MISS }, { token: p.token, key, to });
   const burst = await Promise.all(Array.from({ length: 60 }, (_, i) => fire(a, `r${i}`)));
   assert.equal(burst.filter((r) => r.status === 200).length, 40);
   assert.equal(burst.filter((r) => r.status === 429).length, 20);
@@ -259,24 +273,36 @@ test('IPv6 addresses are limited per /64', () => {
   assert.notEqual(ipKey('2001:db8:1:2::1'), ipKey('2001:db8:1:3::1'));
 });
 
-test('session report: hit rate, return and flags', async () => {
+test('session report: hit rate, return and 3 sigma flags', async () => {
   const p = await newPlayer();
   /** Adds shots straight to the database: [count, bet, species, captured]. */
   const add = (session, ...groups) => Promise.all(groups.map(([n, bet, species, captured]) => pool.query(
-    `INSERT INTO shots (player_id, session_id, bet, species, hit, captured)
-     SELECT $1, $2, $3, $4, $5, $6 FROM generate_series(1, $7)`,
-    [p.id, session, bet, species, species !== null, captured, n])));
-  const [honest, liar, short] = [-1, -2, -3].map((i) => i * 1000 - p.id);
+    `INSERT INTO shots (player_id, session_id, bet, species, hit, captured, win)
+     SELECT $1, $2, $3, $4, $5, $6, $7 FROM generate_series(1, $8)`,
+    [p.id, session, bet, species, species !== null, captured, captured ? bet * MULTIPLIERS[species] : 0, n])));
+  const [honest, high, low, few] = [-1, -2, -3, -4].map((i) => i * 1000 - p.id);
   await add(honest, [980, 10, 'minnow', false], [10, 10, null, false], [10, 10, 'shark', true], [146, 10, 'minnow', true]);
-  await add(liar, [500, 20, 'shark', false], [500, 20, 'shark', true]);
-  await add(short, [5, 1, 'dragon', true]);
-  await pool.query('INSERT INTO shots (player_id, session_id, bet) VALUES ($1, $2, 10)', [p.id, honest]);
+  await add(high, [500, 20, 'shark', false], [500, 20, 'shark', true]);
+  await add(low, [5000, 1, 'minnow', false]);
+  await add(few, [5, 1, 'dragon', true]);
   const by = Object.fromEntries((await sessionReport(pool, p.username)).map((r) => [r.session, r]));
 
-  assert.deepEqual([by[honest].shots, by[honest].unreported], [1147, 1]);
-  assert.ok(Math.abs(by[honest].hitRate - 1136 / 1146) < 1e-9);
-  assert.ok(Math.abs(by[honest].measuredReturn - (10 * 50 + 146 * 3) / 1146) < 1e-9);
-  assert.equal(by[honest].check, 'ok');
-  assert.equal(by[liar].check, 'return too high');
-  assert.equal(by[short].check, 'too few shots');
+  const h = by[honest];
+  assert.equal(h.shots, 1146);
+  assert.ok(Math.abs(h.hitRate - 1136 / 1146) < 1e-9);
+  assert.ok(Math.abs(h.measuredReturn - (10 * 50 + 146 * 3) / 1146) < 1e-9);
+  assert.ok(Math.abs(h.difference - (h.measuredReturn - 0.95)) < 1e-9);
+  assert.deepEqual([honest, high, low, few].map((k) => [by[k].flag, by[k].fewShots]), [[null, false], ['high', false], ['low', false], ['high', true]]);
+});
+
+test('only admins can read the report', async () => {
+  const p = await newPlayer();
+  await shoot(p, 1);
+  const read = () => call('GET', '/api/admin/report', undefined, { token: p.token });
+  assert.equal((await read()).status, 403);
+  await pool.query('UPDATE players SET is_admin = true WHERE id = $1', [p.id]);
+  const { status, body } = await read();
+  assert.equal(status, 200);
+  assert.ok(body.sessions.some((r) => r.player === p.username && r.shots === 1));
+  assert.ok(!JSON.stringify(body).includes('token') && !JSON.stringify(body).includes('scrypt'));
 });

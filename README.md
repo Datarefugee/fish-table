@@ -42,28 +42,30 @@ The game logs its real hit rate per bet step to the console every 60 seconds, an
 
 ## Server
 
-`server/` is an Express + Postgres API. It needs the `src/` folder beside it, because both read `src/bet-steps.json` and `src/multipliers.json`.
+`server/` is an Express + Postgres API. It needs the `src/` folder beside it, because both read `bet-steps.json`, `multipliers.json` and `calibration.json` there.
 
     cd server && npm install
     npm run seed                 # test player with 100000 coins; prints a password and a token
     npm start
-    npm run report               # every player's newest sessions
-    npm run report -- username   # one player's
+    npm run make-admin -- name   # lets a player open /admin
+    npm run report               # the admin report in the terminal; add -- name for one player
     TEST_DATABASE_URL=postgres://.../throwaway npm test
 
-- The server holds the balance. The browser stores only the login token.
+- The server owns the balance. The browser stores only the login token, asks for the balance when it loads, and shows results at once while the server catches up. If the two disagree, or the server refuses a shot, the server's balance is taken and the number flashes red.
 - `POST /api/signup` and `/api/login` take `{"username", "password"}`. 5 requests a minute per IP, both together. Passwords are stored as salted scrypt hashes. There is no password reset.
-- `POST /api/shot` debits one shot. It needs a bearer token, an `Idempotency-Key` header and `{"bet"}` matching a bet step. 40 requests a second per player.
-- `POST /api/results` stores how shots ended: `{"results": [{"shot_id", "species", "captured"}]}`, with `species` null for a miss. The server works out the win. Each shot takes one result.
-- `GET /api/me` and `POST /api/logout` do what they say.
+- `POST /api/shot` stores one finished shot, sent the moment it hits a fish or uses its last bounce: `{"bet", "species", "hit", "captured"}`, with `species` null for a miss. It needs a bearer token and an `Idempotency-Key` header. 40 requests a second per player. The server works out the win as bet × multiplier, and stores the debit, the win and the shot in one transaction. Any payout in the request is ignored.
+- Signing up, logging in and `GET /api/me` also return the capture chances from `src/calibration.json`. The game rolls from those.
+- `POST /api/logout` ends the session.
 - Sessions expire after 30 days without use. A daily job deletes them, and idempotency records older than 30 days. Shots and the ledger are kept.
 - Behind a reverse proxy, set `TRUST_PROXY` to the number of proxies, or all players share one IP limit. Rate limits are counted per server process. Use HTTPS in public, as passwords are sent to the server.
 
-### Session report
+### Admin report
 
-One row per login: shots, hit rate against the calibrated one, measured return against 0.95, and how far ordinary luck can move the return. A session is flagged when its return is more than 4 times that above 0.95, or its hit rate is more than 5 points above the calibrated one. Below 500 shots it only says "too few shots".
+Open `/admin` and log in with an admin account. To make one, create a player in the game, then run `npm run make-admin -- username` in `server/` (add `--remove` to undo). The page is read-only.
 
-Captures are decided in the browser, and the server believes what it is told. The report can show a cheat afterwards; it cannot stop one.
+It shows one card per login: shots, hit rate against the calibrated one, measured return, the difference from 0.95, and that difference in sigmas (how far ordinary luck moves a return over that many shots). Anything outside 3 sigma is flagged, high or low. Under 500 shots a single lucky dragon can do that, so those flags say so. Players who never use lock really do return less, so a long session of theirs can be flagged low.
+
+Captures are decided in the browser, and the server believes what it is told. The report can show a cheat afterwards; it cannot stop one. A shot that is never reported, for example because the page closed while it was in the air, costs nothing.
 
 ## RTP check
 
