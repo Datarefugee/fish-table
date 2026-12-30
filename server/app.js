@@ -7,7 +7,7 @@ import { boardsFor, leaderboards, offBoards } from './leaderboard.js';
 import { checkPassword, hashPassword } from './password.js';
 import { ipKey, rateLimit } from './rate-limit.js';
 import { sessionReport } from './report.js';
-import { BET_STEPS, CHANCES, DAILY, MULTIPLIERS, ODDS } from './rules.js';
+import { BET_STEPS, CHANCES, DAILY, HP, MULTIPLIERS, ODDS, prize } from './rules.js';
 import { buy, cosmeticsOf, findItem, isKind, wear } from './shop.js';
 
 export const STARTING_COINS = 500;
@@ -187,17 +187,19 @@ export function createApp(pool, limits = LIMITS) {
 
   // One finished shot. Anything else in the body, such as a payout, is ignored.
   app.post('/api/shot', perPlayer(limits.shot), async (req, res) => {
-    const { bet, species = null, hit, captured } = req.body ?? {};
+    const { bet, species = null, hit, captured, fish = null } = req.body ?? {};
     // Strict match: only the exact numbers in BET_STEPS.
     if (!BET_STEPS.includes(bet)) return res.status(400).json({ error: 'invalid_bet' });
     const known = species === null || (typeof species === 'string' && Object.hasOwn(MULTIPLIERS, species));
     if (!known || typeof hit !== 'boolean' || typeof captured !== 'boolean' || hit !== (species !== null) || (captured && !hit)) {
       return res.status(400).json({ error: 'invalid_outcome' });
     }
+    // Which fish it was, in the page's own words. Missing from pages opened before it was asked for.
+    if (fish !== null && !(hit && typeof fish === 'string' && /^[\w.-]{1,64}$/.test(fish))) return res.status(400).json({ error: 'invalid_fish' });
     const key = idempotencyKey(req, res);
     if (!key) return;
 
-    const { status, response } = await transaction(pool, (db) => shoot(db, req.player, key, { bet, species, hit, captured }));
+    const { status, response } = await transaction(pool, (db) => shoot(db, req.player, key, { bet, species, hit, captured, fish }));
     res.status(status).json(response);
   });
 
@@ -323,7 +325,19 @@ async function adjust(db, admin, key, { username, delta, note }) {
  * The outcome is the browser's claim: this checks that it is possible, not that
  * it is true. report.js shows sessions whose claims look unlikely.
  */
-async function shoot(db, player, key, { bet, species, hit, captured }) {
+/** Sum of the bets that wore this fish down: the player's first hits on it. Ones that never arrived count as the cheapest. */
+async function wearBets(db, playerId, { bet, species, fish }) {
+  const hp = HP[species];
+  if (fish === null) return hp * bet;
+  const { rows: [{ n, sum }] } = await db.query(
+    `SELECT count(*) AS n, coalesce(sum(bet), 0)::bigint AS sum
+     FROM (SELECT bet FROM shots WHERE player_id = $1 AND fish = $2 AND species = $3 ORDER BY id LIMIT $4) AS wear`,
+    [playerId, fish, species, hp],
+  );
+  return sum + (hp - n) * BET_STEPS[0];
+}
+
+async function shoot(db, player, key, { bet, species, hit, captured, fish }) {
   await lockPlayers(db, player.id);
   const outcome = `${species ?? 'miss'}:${captured}`;
   const prior = await priorAnswer(db, player.id, key, bet, outcome);
@@ -335,11 +349,11 @@ async function shoot(db, player, key, { bet, species, hit, captured }) {
     status = 402;
     response = { error: 'insufficient_balance', ...now };
   } else {
-    const win = captured ? bet * MULTIPLIERS[species] : 0;
+    const win = captured ? prize(species, bet, await wearBets(db, player.id, { bet, species, fish })) : 0;
     const { rows: [shot] } = await db.query(
-      `INSERT INTO shots (player_id, session_id, bet, species, hit, captured, win)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-      [player.id, player.session_id, bet, species, hit, captured, win],
+      `INSERT INTO shots (player_id, session_id, bet, species, hit, captured, win, fish)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+      [player.id, player.session_id, bet, species, hit, captured, win, fish],
     );
     let after = await addToLedger(db, player.id, -bet, 'shot', `shot ${shot.id}`);
     if (win) after = await addToLedger(db, player.id, win, 'win', `shot ${shot.id}: ${species}`);

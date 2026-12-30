@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { Banner } from './banner';
 import { Background } from './background';
 import { api } from './api';
 import { Cannon, SideCannon } from './cannon';
@@ -43,6 +44,9 @@ export class GameScene extends Phaser.Scene {
   private readonly audio = new Sound();
   private readonly hitRate = new HitRateMonitor();
   private hud!: Hud;
+  private banner!: Banner;
+  /** The last kraken announced. */
+  private announced = '';
   private background!: Background;
   private effects!: Effects;
   private crosshair!: Phaser.GameObjects.Image;
@@ -82,7 +86,7 @@ export class GameScene extends Phaser.Scene {
           return;
         }
         this.hitRate.record(shot.step, false, this.world.bots);
-        this.wallet.resolve(this.tickets.get(shot)!, null, false);
+        this.wallet.resolve(this.tickets.get(shot)!, null);
       },
     }, Math.random, this.wallet.odds);
     this.gunner = new Gunner(this.world);
@@ -112,6 +116,7 @@ export class GameScene extends Phaser.Scene {
       },
     }, DEBUG ? this.hitRate : undefined);
 
+    this.banner = this.add.existing(new Banner(this));
     this.panel = new SeatPanel(this, this.room);
     this.feed = new Feed(this);
     this.createBots();
@@ -209,6 +214,18 @@ export class GameScene extends Phaser.Scene {
     this.hud.setNameColour(name === null ? null : css(name));
   }
 
+  /** Once per kraken, when enough of it is on screen to be seen. */
+  private announce(): void {
+    for (const [i, f] of this.world.fish.entries()) {
+      if (!f.active || f.species.id !== 'kraken' || this.announced === `${i}.${f.serial}`) continue;
+      const reach = f.species.size[0] / 2 - 40;
+      if (f.x < -reach || f.x > WIDTH + reach || f.y < -f.species.size[1] / 4) continue;
+      this.announced = `${i}.${f.serial}`;
+      this.banner.show();
+      this.audio.arrival();
+    }
+  }
+
   private onHit(shot: ShotState, fish: FishState, captured: boolean): void {
     const sprite = this.fish[this.world.fish.indexOf(fish)];
     const mine = shot.seatId === this.me.id;
@@ -216,7 +233,7 @@ export class GameScene extends Phaser.Scene {
     if (mine) {
       this.hitRate.record(shot.step, true, this.world.bots);
       this.effects.hit(shot.x, shot.y);
-      win = this.wallet.resolve(this.tickets.get(shot)!, fish.species, captured);
+      win = this.wallet.resolve(this.tickets.get(shot)!, fish, captured, captured ? fish.prizeFor(this.me.id, shot.step) : 0);
     } else {
       ({ seat, win } = this.bots.resolve(shot, fish, captured)!);
     }
@@ -259,6 +276,8 @@ export class GameScene extends Phaser.Scene {
 
     this.background.update(dt);
     this.cannon.update(dt, gunner.held || gunner.auto || target || this.hoverAngle === null ? gunner.angle : this.hoverAngle);
+    this.announce();
+    this.banner.step(dt);
     this.hud.update(dt);
     this.effects.update(dt);
   }

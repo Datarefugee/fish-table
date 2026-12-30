@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { SPECIES_ART, STATIC_ART } from './art';
+import { HOLO, HOLO_PAD } from './holo';
 import { HEIGHT, SPECIES, SWIM_FRAMES, WIDTH } from './config';
 
 export const ATLAS = 'atlas';
@@ -34,6 +35,7 @@ export async function buildAtlas(textures: Phaser.Textures.TextureManager): Prom
   for (const [name, w, h, svg] of STATIC_ART) add(name, w, h, svg);
 
   for (const { id, size: [w, h] } of SPECIES) {
+    if (id === 'kraken') continue; // has its own texture
     const { draw, wave } = SPECIES_ART[id];
     if (!wave) {
       for (let f = 0; f < SWIM_FRAMES; f++) add(`${id}${f}`, w, h, draw(f / SWIM_FRAMES));
@@ -57,7 +59,7 @@ export async function buildAtlas(textures: Phaser.Textures.TextureManager): Prom
       }
     }));
   }
-  await Promise.all(jobs);
+  await Promise.all([...jobs, buildHolo(textures)]);
 
   const tex = textures.createCanvas(ATLAS, ATLAS_SIZE, ATLAS_SIZE)!;
   const ctx = tex.getContext();
@@ -76,6 +78,23 @@ export async function buildAtlas(textures: Phaser.Textures.TextureManager): Prom
     x += c.w + PAD;
     rowH = Math.max(rowH, c.h);
   }
+  tex.refresh();
+}
+
+async function buildHolo(textures: Phaser.Textures.TextureManager): Promise<void> {
+  const [w, h] = SPECIES.find((s) => s.id === 'kraken')!.size;
+  const images = await Promise.all(Array.from({ length: SWIM_FRAMES }, (_, f) => rasterise(SPECIES_ART.kraken.draw(f / SWIM_FRAMES))));
+  const cellW = w + 2 * HOLO_PAD, cellH = h + 2 * HOLO_PAD;
+  const tex = textures.createCanvas(HOLO, 2048, 1024)!;
+  const ctx = tex.getContext();
+  ctx.imageSmoothingQuality = 'high';
+  const across = Math.floor(2048 / cellW);
+  if (Math.ceil(SWIM_FRAMES / across) * cellH > 1024) throw new Error('The kraken does not fit in its texture');
+  images.forEach((img, f) => {
+    const x = (f % across) * cellW, y = Math.floor(f / across) * cellH;
+    ctx.drawImage(img, x + HOLO_PAD, y + HOLO_PAD, w, h);
+    tex.add(`kraken${f}`, 0, x, y, cellW, cellH);
+  });
   tex.refresh();
 }
 

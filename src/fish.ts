@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { SPECIES, SWIM_FRAMES } from './config';
 import { FishState } from './core';
+import { HOLO } from './holo';
 import { ATLAS } from './textures';
 
 const FLASH_TIME = 0.08;
@@ -24,6 +25,8 @@ export class Fish extends Phaser.GameObjects.Sprite {
   private flash = 0;
   private pulse = 0;
   private readonly glow: Phaser.GameObjects.Image;
+  private holo = false;
+  private hue = 0;
 
   constructor(scene: Phaser.Scene, readonly slot: FishState) {
     super(scene, 0, 0, ATLAS, 'minnow0');
@@ -37,7 +40,7 @@ export class Fish extends Phaser.GameObjects.Sprite {
     this.setActive(s.active).setVisible(s.active);
     const hp = s.hpFor(seatId);
     const final = s.active && hp === 0;
-    this.glow.setVisible(final);
+    this.glow.setVisible(final || (s.active && s.species.id === 'kraken'));
     if (!s.active) return;
     if (s.serial !== this.serial) this.appear();
 
@@ -50,7 +53,12 @@ export class Fish extends Phaser.GameObjects.Sprite {
     if (final) {
       const [w, h] = s.species.size;
       this.glow.setPosition(s.x, s.y).setRotation(s.angle).setAlpha(0.45 + 0.5 * beat)
-        .setDisplaySize(w * (1.5 + 0.2 * beat), h * (1.9 + 0.3 * beat));
+        .setDisplaySize(w * (1.5 + 0.2 * beat), h * (1.9 + 0.3 * beat)).setTint(0xffc933);
+    } else if (this.holo) {
+      const [w, h] = s.species.size;
+      this.hue = (this.hue + 0.12 * dt) % 1;
+      this.glow.setPosition(s.x, s.y).setRotation(s.angle).setAlpha(0.3 + 0.1 * beat).setDisplaySize(w * 1.35, h * 1.6)
+        .setTint(Phaser.Display.Color.HSVToRGB(this.hue, 0.55, 1).color);
     }
     this.flash -= dt;
     if (this.flash > 0) this.setTintFill(0xffffff);
@@ -62,7 +70,12 @@ export class Fish extends Phaser.GameObjects.Sprite {
     this.serial = serial;
     this.flash = 0;
     this.swim = Math.random();
-    this.setFrame(`${species.id}0`);
+    this.holo = species.id === 'kraken';
+    this.setTexture(this.holo ? HOLO : ATLAS, `${species.id}0`);
+    // Without WebGL the kraken is drawn plain, over its coloured glow.
+    if (this.holo) this.setPipeline('Holo');
+    else this.resetPipeline();
+    this.glow.setBlendMode(this.holo ? Phaser.BlendModes.ADD : Phaser.BlendModes.NORMAL);
     // Art faces right: mirror vertically when heading left so it never swims upside down.
     this.setFlipY(dir < 0);
     // Smaller species draw on top so big ones don't hide them.

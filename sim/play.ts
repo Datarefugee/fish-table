@@ -2,7 +2,7 @@ import { Odds } from '../src/capture';
 import { aimAngle, FishState, Gunner, Rng, World } from '../src/core';
 import { BotDirector } from '../src/seats/bots';
 import { SEATS } from '../src/seats/seat';
-import { CANNON_X, CANNON_Y, HEIGHT, SPECIES, TIERS, WIDTH } from '../src/config';
+import { BET_STEPS, CANNON_X, CANNON_Y, HEIGHT, SPECIES, TIERS, WIDTH } from '../src/config';
 
 const DT = 1 / 60;
 const WARMUP = 60; // simulated seconds before counting
@@ -18,6 +18,8 @@ export const PLAYERS = {
   'auto-fire, no lock': {},
   'aiming by hand': {},
   'minnows only, clear shots only': { warnBelow: 0.75 },
+  /** Tries to gain by changing the bet: the cheapest one until the fish is at zero HP, then the bet of the step. */
+  'lock, worn down at the lowest bet': {},
 } satisfies Record<string, { floor?: number; warnBelow?: number }>;
 export type Player = keyof typeof PLAYERS;
 
@@ -33,8 +35,13 @@ export interface Result {
   /** Hits on fish already at zero HP. */
   rolls: number[];
   captures: number[];
-  /** Sum over the rolls of capture chance x multiplier, in bets, with the odds each roll really had. */
+  /** Coins paid for shots. */
+  spent: number;
+  /** Sum over the rolls of capture chance x prize, in coins, with the odds each roll really had. */
   worth: number[];
+  /** Coins won, and the sum of the squares of the prizes. */
+  won: number[];
+  wonSquared: number[];
   /** Fish that reached their first roll, and the hits that took. */
   worn: number[];
   wornHits: number[];
@@ -61,7 +68,7 @@ export function seeded(seed: number): Rng {
 export function play(step: number, shots: number, seed: number, player: Player, odds: Odds, table: Table): Result {
   const rng = seeded(seed);
   const zeros = () => SPECIES.map(() => 0);
-  const out: Result = { shots: 0, hits: zeros(), rolls: zeros(), captures: zeros(), worth: zeros(), worn: zeros(), wornHits: zeros(), escaped: zeros(), taken: zeros(), seated: Array.from({ length: 7 }, () => 0) };
+  const out: Result = { shots: 0, spent: 0, won: zeros(), wonSquared: zeros(), hits: zeros(), rolls: zeros(), captures: zeros(), worth: zeros(), worn: zeros(), wornHits: zeros(), escaped: zeros(), taken: zeros(), seated: Array.from({ length: 7 }, () => 0) };
   /** Fish already rolled on, by slot. */
   const rolledOn = new Map<FishState, number>();
   let counting = false;
@@ -77,19 +84,27 @@ export function play(step: number, shots: number, seed: number, player: Player, 
       if (!counting) return;
       const i = fish.index;
       out.shots++;
+      out.spent += BET_STEPS[shot.step];
       out.hits[i]++;
       if (!rolled) return;
       out.rolls[i]++;
-      out.worth[i] += world.chances[step][i] * fish.species.multiplier;
+      const prize = fish.prizeFor(HUMAN, shot.step);
+      out.worth[i] += world.chances[shot.step][i] * prize;
       if (first) {
         out.worn[i]++;
         out.wornHits[i] += fish.hitsFrom(HUMAN) - 1; // all but this roll
       }
-      if (captured) out.captures[i]++;
+      if (!captured) return;
+      out.captures[i]++;
+      out.won[i] += prize;
+      out.wonSquared[i] += prize ** 2;
     },
     miss(shot) {
       if (shot.seatId !== HUMAN) bots.resolve(shot, null, false);
-      else if (counting) out.shots++;
+      else if (counting) {
+        out.shots++;
+        out.spent += BET_STEPS[shot.step];
+      }
     },
     left(fish) {
       if (counting && fish.hitsFrom(HUMAN) > 0) out.escaped[fish.index]++;
@@ -108,7 +123,7 @@ export function play(step: number, shots: number, seed: number, player: Player, 
     // Same order as GameScene.update().
     world.update(DT);
     steer();
-    if (gun.update(DT) && world.fire(step, gun.angle, HUMAN)) gun.fired();
+    if (gun.update(DT) && world.fire(gun.step, gun.angle, HUMAN)) gun.fired();
     bots.update(DT);
     if (counting) out.seated[bots.count] += DT;
   }
@@ -145,6 +160,14 @@ function controls(gun: Gunner, world: World, rng: Rng, player: Player): () => vo
     case 'auto-fire + target lock':
       gun.lock = true;
       return every(3, anywhere);
+    case 'lock, worn down at the lowest bet': {
+      gun.lock = true;
+      const full = gun.step, look = every(3, anywhere);
+      return () => {
+        look();
+        gun.step = gun.target?.active && gun.target.hpFor(HUMAN) === 0 ? full : 0;
+      };
+    }
     case 'auto-fire, no lock':
       return every(2, anywhere);
     case 'aiming by hand':

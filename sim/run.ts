@@ -77,9 +77,9 @@ async function sessions(batches: number, seed: number, player: Player, odds: Odd
 }
 
 function total(rs: Result[]): Result {
-  const add = (key: Exclude<keyof Result, 'shots' | 'seated'>) => SPECIES.map((_, i) => sum(rs.map((r) => r[key][i])));
+  const add = (key: Exclude<keyof Result, 'shots' | 'spent' | 'seated'>) => SPECIES.map((_, i) => sum(rs.map((r) => r[key][i])));
   return {
-    shots: sum(rs.map((r) => r.shots)),
+    shots: sum(rs.map((r) => r.shots)), spent: sum(rs.map((r) => r.spent)), won: add('won'), wonSquared: add('wonSquared'),
     hits: add('hits'), rolls: add('rolls'), captures: add('captures'), worth: add('worth'),
     worn: add('worn'), wornHits: add('wornHits'), escaped: add('escaped'), taken: add('taken'),
     seated: rs[0].seated.map((_, i) => sum(rs.map((r) => r.seated[i]))),
@@ -87,12 +87,12 @@ function total(rs: Result[]): Result {
 }
 
 /**
- * Return per shot fired, from the rolls that really happened, each valued at its
- * capture chance x multiplier. Same mean as counting payouts, without the noise of rare 75x wins.
+ * Return per coin spent on shots, from the rolls that really happened, each valued at its
+ * capture chance x prize. Same mean as counting payouts, without the noise of rare big wins.
  */
-const returns = (r: Result) => r.worth.map((v) => v / r.shots);
+const returns = (r: Result) => r.worth.map((v) => v / r.spent);
 const rtpOf = (r: Result) => sum(returns(r));
-const paidOf = (r: Result) => sum(r.captures.map((c, i) => c * SPECIES[i].multiplier)) / r.shots;
+const paidOf = (r: Result) => sum(r.won) / r.spent;
 
 /** Finds the odds for a table with `bots` bots, starting from `norm`. */
 async function calibrateTable(bots: number, batches: number, start: number[]): Promise<Calibration[]> {
@@ -163,7 +163,7 @@ async function main(): Promise<void> {
     const se = Math.sqrt(sum(each.map((v) => (v - sum(each) / count) ** 2)) / (count - 1) / count);
     const hitRate = sum(t.hits) / t.shots;
     const paid = paidOf(t);
-    const paidSe = Math.sqrt(sum(t.captures.map((c, i) => c * SPECIES[i].multiplier ** 2)) / t.shots - paid ** 2) / Math.sqrt(t.shots);
+    const paidSe = Math.sqrt(sum(t.wonSquared) - sum(t.won) ** 2 / t.shots) / t.spent;
     // The rolls themselves must agree with the chances they were given.
     return { t, rtp, se, hitRate, paid, paidSe, rollsOk: Math.abs(paid - rtp) < 4 * paidSe };
   });

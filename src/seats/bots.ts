@@ -154,7 +154,7 @@ export class BotDirector {
     const owner = this.owners.get(shot);
     if (!owner) return undefined;
     this.owners.delete(shot);
-    const win = fish && captured ? owner.bet * fish.species.multiplier : 0;
+    const win = fish && captured ? fish.prizeFor(shot.seatId, shot.step) : 0;
     owner.bot.seat.balance += win;
     return { seat: owner.bot.seat, win };
   }

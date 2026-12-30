@@ -16,6 +16,21 @@ export const STREAK_NOTES = [74, 76, 78, 81, 83, 86, 88, 90, 93, 95, 98];
 
 type Voice = (type: OscillatorType, start: number, level: number, length: number, from: number, to?: number, attack?: number) => void;
 
+/** Plays notes into `out`: a quick attack, then fading, with the pitch sliding if `to` is given. */
+const voices = (ctx: BaseAudioContext, out: AudioNode): Voice => (type, start, level, length, from, to = from, attack = 0.004) => {
+  const osc = ctx.createOscillator();
+  osc.type = type;
+  osc.frequency.setValueAtTime(from, start);
+  if (to !== from) osc.frequency.exponentialRampToValueAtTime(to, start + length * 0.6);
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0, start);
+  gain.gain.linearRampToValueAtTime(level, start + attack);
+  gain.gain.exponentialRampToValueAtTime(0.0005, start + length);
+  osc.connect(gain).connect(out);
+  osc.start(start);
+  osc.stop(start + length);
+};
+
 /** One coin landing: a note and the ring of metal, partials that are not in tune with it. */
 function clink(voice: Voice, at: number, note: number, level = 1): void {
   voice('sine', at, 0.3 * level, 0.42, note);
@@ -31,29 +46,48 @@ function shower(voice: Voice, at: number, coins: number, seconds: number): void 
   }
 }
 
+/** Three rising glints, each a chord of thin, slightly detuned notes. Marks everything about the kraken. */
+function shimmer(voice: Voice, at: number, level: number): void {
+  [74, 81, 86, 90, 93, 98].forEach((midi, i) => {
+    for (const detune of [0.996, 1.004]) voice('sine', at + i * 0.09, level, 1.6, hertz(midi) * detune, undefined, 0.05);
+  });
+}
+
+/** Something big rises from below: a swelling low growl, then a glimmer. */
+export function playArrival(ctx: BaseAudioContext, out: AudioNode, at: number): void {
+  const voice = voices(ctx, out);
+  for (const detune of [0.99, 1.01]) {
+    voice('sawtooth', at, 0.09, 2.6, 36.7 * detune, 73.4 * detune, 1.1);
+    voice('sawtooth', at + 0.15, 0.08, 2.5, 55 * detune, 110 * detune, 1.1);
+  }
+  voice('sine', at, 0.38, 2.8, 41, 73.4, 1.2);
+  shimmer(voice, at + 1.2, 0.05);
+}
+
 /** The sound of a catch, by the size of the prize. `step` is how far the streak has come. */
 export function playCapture(ctx: BaseAudioContext, out: AudioNode, at: number, step: number, multiplier: number): void {
-  const voice: Voice = (type, start, level, length, from, to = from, attack = 0.004) => {
-    const osc = ctx.createOscillator();
-    osc.type = type;
-    osc.frequency.setValueAtTime(from, start);
-    if (to !== from) osc.frequency.exponentialRampToValueAtTime(to, start + length * 0.6);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0, start);
-    gain.gain.linearRampToValueAtTime(level, start + attack);
-    gain.gain.exponentialRampToValueAtTime(0.0005, start + length);
-    osc.connect(gain).connect(out);
-    osc.start(start);
-    osc.stop(start + length);
-  };
+  const voice = voices(ctx, out);
   const note = hertz(STREAK_NOTES[Math.min(step, STREAK_NOTES.length - 1)]);
   const tier = tierOf(multiplier);
 
+  // Brass-like, from two slightly detuned saws.
+  const brass = (start: number, midi: number, length: number, level: number) => {
+    for (const detune of [0.997, 1.003]) voice('sawtooth', start, level, length, hertz(midi) * detune, undefined, 0.025);
+  };
+  if (tier === 'kraken') {
+    // The longest: a boom, a climbing call, three chords (G, A, D) and coins all the way.
+    voice('sine', at, 0.9, 1.4, 120, 30);
+    [62, 66, 69, 74].forEach((midi, i) => brass(at + i * 0.12, midi, 0.22, 0.18));
+    for (const midi of [43, 62, 67, 71]) brass(at + 0.55, midi, 0.7, 0.13);
+    for (const midi of [45, 64, 69, 73]) brass(at + 1.15, midi, 0.7, 0.13);
+    for (const midi of [38, 62, 66, 69, 74, 78]) brass(at + 1.75, midi, 2.4, 0.12);
+    voice('sine', at + 1.75, 0.6, 1.2, 73.4, 36.7);
+    shimmer(voice, at + 2, 0.06);
+    shower(voice, at + 0.7, 34, 3.2);
+    return;
+  }
   if (tier === 'dragon') {
-    // Fanfare: three short notes and a held D major chord, brass-like from two slightly detuned saws.
-    const brass = (start: number, midi: number, length: number, level: number) => {
-      for (const detune of [0.997, 1.003]) voice('sawtooth', start, level, length, hertz(midi) * detune, undefined, 0.025);
-    };
+    // Fanfare: three short notes and a held D major chord.
     voice('sine', at, 0.8, 0.9, 110, 37);
     [62, 66, 69].forEach((midi, i) => brass(at + i * 0.13, midi, 0.24, 0.2));
     for (const midi of [50, 62, 66, 69, 74]) brass(at + 0.42, midi, 1.7, 0.13);
@@ -185,6 +219,12 @@ export class Sound {
     this.lastCapture = now;
     const { ctx } = this;
     if (ctx?.state === 'running' && this.on.effects) playCapture(ctx, this.gains.effects, ctx.currentTime, this.streak, multiplier);
+  }
+
+  /** The kraken has come into view. */
+  arrival(): void {
+    const { ctx } = this;
+    if (ctx?.state === 'running' && this.on.effects) playArrival(ctx, this.gains.effects, ctx.currentTime);
   }
 
   private level(channel: Channel): number {

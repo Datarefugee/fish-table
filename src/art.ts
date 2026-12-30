@@ -205,6 +205,55 @@ function dragon(t: number): string {
     </g>`);
 }
 
+/** Grey-blue on purpose: the hologram in holo.ts lays the colours over its lights and darks. */
+function kraken(t: number): string {
+  // A tapering arm from (x, y) that trails to the left, `bend` px off the straight line, with suckers underneath.
+  const arm = (x: number, y: number, length: number, bend: number, thick: number, offset: number, front: boolean) => {
+    const STEPS = 22;
+    const at = (s: number): [number, number] => [
+      x - length * s,
+      y + bend * s ** 1.4 + (7 + 23 * s) * s * Math.sin(TAU * (1.15 * s - t + offset)),
+    ];
+    const top: string[] = [], bottom: string[] = [];
+    let suckers = '';
+    for (let i = 0; i <= STEPS; i++) {
+      const s = i / STEPS;
+      const [ax, ay] = at(Math.max(0, s - 0.01)), [bx, by] = at(s + 0.01), [px, py] = at(s);
+      const a = Math.atan2(by - ay, bx - ax);
+      const half = thick * (1 - s) ** 0.75 + 1.6;
+      top.push(`${n(px - Math.sin(a) * half)} ${n(py + Math.cos(a) * half)}`);
+      bottom.unshift(`${n(px + Math.sin(a) * half)} ${n(py - Math.cos(a) * half)}`);
+      if (front && i > 1 && i < STEPS - 2 && i % 2 === 0) {
+        const r = half * 0.3;
+        suckers += `<circle cx="${n(px - Math.sin(a) * -half * 0.48)}" cy="${n(py + Math.cos(a) * -half * 0.48)}" r="${n(r)}"/>`;
+      }
+    }
+    return `<path d="M${top.concat(bottom).join(' L')} Z" fill="${front ? 'url(#a)' : '#48608f'}" stroke="#10142e" stroke-width="3"/>
+      <g fill="#f4f8ff" stroke="#2c3560" stroke-width="1.4">${suckers}</g>`;
+  };
+  const beat = Math.sin(t * TAU);
+  // The mantle fills and empties as it swims.
+  const m = 3 * beat;
+  const mantle = `M306 ${n(104 - m)} Q352 ${n(40 - m)} 436 ${n(48 - m)} Q520 ${n(62 - m)} 550 140 Q528 ${n(214 + m)} 440 ${n(224 + m)} Q350 ${n(230 + m)} 304 ${n(186 + m)} Q284 146 306 ${n(104 - m)} Z`;
+  return svg(560, 300, `
+    <defs>${vgrad('b', '#f2f7ff', '#93aedd', '#46598f')}${vgrad('a', '#dfe9ff', '#8ba4d6', '#53689f')}<clipPath id="c"><path d="${mantle}"/></clipPath></defs>
+    ${arm(330, 112, 268, -72, 17, 0.1, false)}${arm(330, 150, 312, -14, 17, 0.45, false)}${arm(330, 182, 276, 66, 17, 0.8, false)}
+    <path d="M436 ${n(50 - m)} Q470 ${n(8 - m + beat * 4)} 520 ${n(14 + beat * 5)} Q532 62 526 98 Z" fill="#6f8bc2" stroke="#10142e" stroke-width="3"/>
+    <path d="M440 ${n(222 + m)} Q474 ${n(272 + m - beat * 4)} 522 ${n(264 - beat * 5)} Q532 218 524 188 Z" fill="#586ea6" stroke="#10142e" stroke-width="3"/>
+    ${arm(338, 116, 300, -40, 22, 0.3, true)}${arm(344, 196, 300, 44, 22, 0.65, true)}${arm(334, 154, 322, 2, 24, 0, true)}
+    <path d="${mantle}" fill="url(#b)"/>
+    <g clip-path="url(#c)">
+      <path d="M330 ${n(90 - m)} Q420 ${n(44 - m)} 530 116" stroke="#fff" stroke-width="13" fill="none" opacity=".5"/>
+      <g fill="#33447c" opacity=".55"><ellipse cx="452" cy="104" rx="17" ry="12"/><ellipse cx="492" cy="134" rx="13" ry="10"/><ellipse cx="446" cy="150" rx="11" ry="8"/><ellipse cx="484" cy="176" rx="16" ry="11"/><ellipse cx="424" cy="190" rx="12" ry="9"/><ellipse cx="522" cy="154" rx="8" ry="7"/></g>
+      <g stroke="#2c3a6e" stroke-width="3" fill="none" opacity=".5"><path d="M404 60 Q388 140 402 222"/><path d="M414 60 Q398 140 412 222"/></g>
+    </g>
+    <path d="${mantle}" fill="none" stroke="#10142e" stroke-width="4"/>
+    <ellipse cx="352" cy="134" rx="25" ry="23" fill="#dbe6ff" stroke="#10142e" stroke-width="3"/>
+    ${eye(354, 136, 16, '#ffe14a')}
+    <path d="M322 110 Q350 98 384 122" stroke="#10142e" stroke-width="9" fill="none"/>
+    <path d="M318 192 Q334 182 352 190" stroke="#10142e" stroke-width="4" fill="none"/>`);
+}
+
 export interface SpeciesArt {
   draw: (t: number) => string;
   /** Tail wave amplitude in px, applied when building frames. 0 = `draw` animates itself. */
@@ -218,6 +267,7 @@ export const SPECIES_ART: Record<SpeciesId, SpeciesArt> = {
   turtle: { draw: turtle, wave: 0 },
   shark: { draw: shark, wave: 10 },
   dragon: { draw: dragon, wave: 0 },
+  kraken: { draw: kraken, wave: 0 },
 };
 
 function barrel(tier: number): string {

@@ -3,6 +3,7 @@ import { setToken } from './api';
 import { HEIGHT, WIDTH } from './config';
 import { signIn } from './login';
 import { joinRoom } from './seats/room';
+import { HoloPipeline } from './holo';
 import { BootScene, GameScene } from './scene';
 import { Wallet } from './wallet';
 
@@ -25,6 +26,7 @@ const game = new Phaser.Game({
   backgroundColor: '#020b1c',
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
   render: { antialias: true, powerPreference: 'high-performance' },
+  pipeline: { Holo: HoloPipeline } as never,
   input: { activePointers: 3 },
   audio: { noAudio: true },
   disableContextMenu: true,

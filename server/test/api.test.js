@@ -17,7 +17,7 @@ import { addToLedger, applySchema, createPool, transaction } from '../db.js';
 import { boardsFor, botDays, ENOUGH_PLAYERS, leaderboards, rank } from '../leaderboard.js';
 import { ipKey } from '../rate-limit.js';
 import { sessionReport } from '../report.js';
-import { BET_STEPS, CHANCES, COSMETICS, DAILY, MULTIPLIERS, ODDS } from '../rules.js';
+import { BET_STEPS, CALIBRATION, CHANCES, COSMETICS, DAILY, HP, MULTIPLIERS, ODDS, prize } from '../rules.js';
 
 if (!process.env.TEST_DATABASE_URL) throw new Error('Set TEST_DATABASE_URL to a throwaway database');
 
@@ -148,7 +148,7 @@ test('signup, login and me all serve the calibrated capture chances', async () =
   assert.deepEqual([ODDS.length, ODDS[0]], [5, CHANCES]);
   // Every bot takes fish the player has shot at, so the odds must rise to make up for it.
   for (let n = 1; n < 5; n++) assert.ok(ODDS[n].every((step, i) => step.every((c, s) => c > ODDS[n - 1][i][s])), `${n} bots`);
-  assert.deepEqual([CHANCES.length, ...CHANCES.map((c) => c.length)], [5, 6, 6, 6, 6, 6]);
+  assert.deepEqual([CHANCES.length, ...CHANCES.map((c) => c.length)], [5, Object.keys(MULTIPLIERS).length, Object.keys(MULTIPLIERS).length, Object.keys(MULTIPLIERS).length, Object.keys(MULTIPLIERS).length, Object.keys(MULTIPLIERS).length]);
   assert.ok(ODDS.flat(2).every((c) => c > 0 && c <= 1));
 });
 
@@ -208,6 +208,41 @@ test('a win cannot pay for its own bet, and every species pays its multiplier', 
   assert.equal(await balance(poor), 19);
   const p = await newPlayer(1000);
   for (const [species, m] of Object.entries(MULTIPLIERS)) assert.equal((await shoot(p, 5, species, caught(species))).body.win, 5 * m);
+});
+
+test('a capture pays for every hit on the fish, not for the last bet', async () => {
+  const p = await newPlayer(5000);
+  const on = (fish, species, captured = false) => ({ species, hit: true, captured, fish });
+  const win = async (bet, fish, species) => (await shoot(p, bet, randomUUID(), on(fish, species, true))).body.win;
+  const wearDown = async (bet, fish, species) => { for (let i = 0; i < HP[species]; i++) assert.equal((await shoot(p, bet, randomUUID(), on(fish, species))).status, 200); };
+
+  // One bet all along: bet x multiplier, as ever, also with capture rolls that failed.
+  await wearDown(5, 'a.1', 'turtle');
+  await shoot(p, 5, randomUUID(), on('a.1', 'turtle'));
+  assert.equal(await win(5, 'a.1', 'turtle'), 5 * MULTIPLIERS.turtle);
+  // Worn down at 1, rolled at 10: more than at 1, less than at 10. A failed roll does not count as wear.
+  await wearDown(1, 'a.2', 'turtle');
+  await shoot(p, 10, randomUUID(), on('a.2', 'turtle'));
+  const mixed = await win(10, 'a.2', 'turtle');
+  assert.equal(mixed, prize('turtle', 10, HP.turtle));
+  assert.ok(mixed > MULTIPLIERS.turtle && mixed < 10 * MULTIPLIERS.turtle);
+  // Another player's hits and another fish's do not count; hits that never arrived count as the lowest bet.
+  const other = await newPlayer(5000);
+  await shoot(other, 10, randomUUID(), on('a.3', 'puffer'));
+  assert.equal(await win(10, 'a.3', 'puffer'), prize('puffer', 10, HP.puffer));
+  for (const fish of ['', 'x'.repeat(65), "a'b", 5]) assert.equal((await shoot(p, 1, randomUUID(), on(fish, 'turtle'))).body.error, 'invalid_fish');
+  assert.equal((await shoot(p, 1, randomUUID(), { ...MISS, fish: 'a.4' })).body.error, 'invalid_fish');
+});
+
+test('no order of cheap and dear shots pays better than another', () => {
+  const chances = CALIBRATION.map((s) => s.chances);
+  for (const [i, species] of Object.keys(MULTIPLIERS).entries()) for (const [a, wearBet] of BET_STEPS.entries()) for (const [b, rollBet] of BET_STEPS.entries()) {
+    const p = chances[b][i], hp = HP[species];
+    const expected = prize(species, rollBet, wearBet * hp) / (wearBet * hp + rollBet / p);
+    const steady = MULTIPLIERS[species] / (hp + 1 / p);
+    assert.ok(expected <= steady + 1e-9, `${species}, ${wearBet} then ${rollBet}: ${expected} against ${steady}`);
+    if (a === b) assert.ok(Math.abs(expected - steady) < 1e-9);
+  }
 });
 
 test('impossible outcomes are refused', async () => {

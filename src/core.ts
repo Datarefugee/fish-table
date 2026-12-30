@@ -2,9 +2,9 @@
  * The game's rules, with no rendering and no Phaser. The browser game and the
  * RTP simulator both run exactly this code.
  */
-import { Odds, ODDS } from './capture';
+import { Odds, ODDS, prize } from './capture';
 import {
-  CANNON_X, CANNON_Y, FISH_POOL, HEIGHT, pickSpecies, PROJECTILE_POOL,
+  BET_STEPS, CANNON_X, CANNON_Y, FISH_POOL, HEIGHT, pickSpecies, PROJECTILE_POOL,
   SPECIES, Species, TARGET_FISH, TIERS, WIDTH,
 } from './config';
 
@@ -33,6 +33,8 @@ export class FishState {
   dir: 1 | -1 = 1;
   /** Shots taken since spawning from each seat, rolls included. Wear is never shared: a seat rolls only after its own hits. */
   private readonly hits = new Uint16Array(MAX_SEATS);
+  /** Sum of the bets of the hits that wore it down, by seat. */
+  private readonly wear = new Float64Array(MAX_SEATS);
 
   private speed = 0;
   private travelled = 0;
@@ -51,6 +53,7 @@ export class FishState {
     this.speed = species.speed[0] + (species.speed[1] - species.speed[0]) * rng();
     this.dir = rng() < 0.5 ? 1 : -1;
     this.hits.fill(0);
+    this.wear.fill(0);
     this.travelled = 0;
     this.segment = 0;
     this.buildPath(rng);
@@ -110,13 +113,21 @@ export class FishState {
     return Math.max(0, this.species.hp - this.hits[seatId]);
   }
 
+  /** What a capture by this seat with a shot of this bet step wins. */
+  prizeFor(seatId: number, step: number): number {
+    return prize(this.index, step, this.wear[seatId]);
+  }
+
   /** Records a hit, and returns whether it was a roll. */
-  hitBy(seatId: number): boolean {
-    return this.hits[seatId]++ >= this.species.hp;
+  hitBy(seatId: number, bet: number): boolean {
+    const roll = this.hits[seatId]++ >= this.species.hp;
+    if (!roll) this.wear[seatId] += bet;
+    return roll;
   }
 
   forget(seatId: number): void {
     this.hits[seatId] = 0;
+    this.wear[seatId] = 0;
   }
 
   private moveTo(distance: number): void {
@@ -276,7 +287,15 @@ export class World {
     return this.odds[this.bots];
   }
 
-  spawn(species: Species = pickSpecies(this.rng())): FishState | undefined {
+  /** A random species, skipping one that swims alone while it is already there. */
+  private pick(): Species {
+    for (;;) {
+      const species = pickSpecies(this.rng());
+      if (!species.alone || !this.fish.some((f) => f.active && f.species === species)) return species;
+    }
+  }
+
+  spawn(species: Species = this.pick()): FishState | undefined {
     const fish = this.fish.find((f) => !f.active);
     fish?.spawn(species, this.rng);
     return fish;
@@ -304,7 +323,7 @@ export class World {
       const fish = shot.target;
       if (fish?.active) {
         shot.active = false;
-        const rolled = fish.hitBy(shot.seatId);
+        const rolled = fish.hitBy(shot.seatId, BET_STEPS[shot.step]);
         const captured = rolled && this.rng() < this.chances[shot.step][fish.index];
         if (captured) fish.active = false;
         this.events.hit?.(shot, fish, captured, rolled);

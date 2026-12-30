@@ -1,5 +1,5 @@
 import calibration from './calibration.json';
-import { RTP, SPECIES } from './config';
+import { BET_STEPS, RTP, SPECIES } from './config';
 
 /** What the simulator found for one bet step. */
 export interface Calibration {
@@ -40,3 +40,18 @@ export const CALIBRATIONS: readonly Calibration[][] = calibration.tables.reduce<
   return all;
 }, []);
 export const ODDS: Odds = CALIBRATIONS.map((steps) => steps.map((s) => s.chances));
+
+/** Part of a fight that is wear, for each bet step and species: HP hits out of HP + 1 / chance. With the usual number of bots. */
+const WEAR_SHARE = CALIBRATIONS[calibration.typicalBots].map((s) => s.chances.map((p, i) => (SPECIES[i].hp * p) / (SPECIES[i].hp * p + 1)));
+
+/**
+ * What a capture wins, in coins. `step` is the bet of the roll that made it, `wearBets` the sum of the bets of the
+ * hits that wore the fish down. Each counts for its part of the fight, so that no order of cheap and dear shots pays
+ * better than another. At one bet all along it is exactly bet x multiplier. server/rules.js has the same sum.
+ */
+export function prize(index: number, step: number, wearBets: number): number {
+  const { hp, multiplier } = SPECIES[index];
+  const wear = WEAR_SHARE[step][index];
+  // Rounded down, so that no mix gains by it. The small part takes care of 14.999999.
+  return Math.floor(multiplier * ((1 - wear) * BET_STEPS[step] + wear * (wearBets / hp)) + 1e-6);
+}

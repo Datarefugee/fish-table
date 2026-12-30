@@ -15,10 +15,10 @@ It needs Node 22+ and an empty Postgres (14+) database:
 
 Each species has fixed HP and a fixed multiplier:
 
-| | minnow | clownfish | puffer | turtle | shark | dragon |
-| --- | --- | --- | --- | --- | --- | --- |
-| HP | 1 | 1 | 2 | 4 | 9 | 20 |
-| Multiplier | x3 | x5 | x10 | x20 | x50 | x75 |
+| | minnow | clownfish | puffer | turtle | shark | dragon | kraken |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| HP | 1 | 1 | 2 | 4 | 9 | 20 | 60 |
+| Multiplier | x3 | x5 | x10 | x20 | x50 | x75 | x200 |
 
 Every shot that lands takes exactly 1 HP, at every bet. The bet only scales the win. Once a fish is at zero HP, each further hit is one capture roll:
 
@@ -28,6 +28,12 @@ Every shot that lands takes exactly 1 HP, at every bet. The bet only scales the 
 - `norm` is one number per bet step and number of bots at the table, found by the simulator. It makes up for shots that earn nothing: misses, and hits on fish that then swim away or are caught by a bot. The return over all shots fired then comes out at RTP.
 - Because of `norm`, the chance per roll differs a little between bets. HP never does.
 - **HP does not change how long a fight is.** Capturing a fish takes multiplier / (RTP × rtpBias × norm) hits on average, and HP is not in that. HP only decides how many of those hits are guaranteed wear and how many are rolls. To make a fight shorter, lower the multiplier or raise `rtpBias`; cutting HP will not do it. (HP has one side effect: it changes how much damage is lost on fish that escape, so recalibrating moves `norm` a little.)
+- **Changing the bet during a fight does not pay.** A capture wins `prize` in `src/capture.ts`:
+
+      wear  = HP / (HP + 1 / p), the wear's part of an average fight
+      prize = multiplier × ((1 − wear) × bet of the roll that caught it + wear × average bet of the HP wear hits), rounded down
+
+  At one bet throughout that is exactly bet × multiplier. Paying only by the last bet let a player wear fish down at 1 and roll at 20. The sum of all bets / HP is no answer either: a fight takes many more hits than HP, so it would pay several times the stake.
 - `norm` lives in `src/calibration.json`. After changing fish, cannon, spawn or multiplier settings, run `npm run calibrate`.
 
 The game shows the hits left on the locked fish, or else the one nearest the crosshair. Fish redden as they lose HP, and pulse gold at zero.
@@ -35,6 +41,12 @@ The game shows the hits left on the locked fish, or else the one nearest the cro
 `npm run calibrate` stops without saving if any hit rate moved 0.005 or more between its last two rounds.
 
 The simulator runs the same rules code as the game, collisions included (`World.update()` in `src/core.ts`). Its reference player uses auto-fire with target lock.
+
+### Kraken
+
+The biggest prize. It crosses at 8 to 9.2 px/s, so its centre is on screen, where lock can hold it, for at least 60 seconds. Only one swims at a time (`alone` in `src/config.ts`). Because it stays so long, it is seen more than its spawn weight suggests: at weight 0.05 about 4 an hour, on the table 12% of the time. At 0.3 it was 40%.
+
+Its art in `src/art.ts` is grey-blue. The WebGL shader in `src/holo.ts` lays the hologram over it: a drifting spectrum, scanlines, additive glow and colour fringe. Without WebGL it is drawn plain. A banner (`src/banner.ts`) and a sound announce it as it comes into view.
 
 ### Seats and bots
 
@@ -57,7 +69,8 @@ Every extra bot takes more fish the player has already shot at, so each number o
 | 3x, 5x | Small pop | Pop, one clink |
 | 10x, 20x | Bigger burst, 2 or 3 coins, small shake | Pop, 2 or 3 clinks |
 | 50x | Large burst, 18 coins, real shake | Boom and pouring coins |
-| 75x | Screen flash, 44 coins, strongest shake | Fanfare |
+| 75x | Screen flash, 44 coins, strong shake | Fanfare |
+| 200x | Longer flash, rings in six colours, four waves of up to 60 coins, longest and strongest shake | Boom, long fanfare, pouring coins |
 
 - `MOST` in `src/fx.ts` caps what is alive at once at 190 sparks, bubbles and coins, however much is caught.
 - Bots' catches never shake, flash, throw coins or make a sound.
@@ -76,11 +89,11 @@ Everything is made in the browser by code; there are no audio files. `AUDIO.md` 
 
 The game logs its real hit rate per bet step to the console every 60 seconds, and warns when a step with at least 500 finished shots is more than 2 points away from `src/calibration.json`. Open the game with `?debug` or `#debug` to see it on screen. Styles that miss more often, such as auto-fire without lock at bet 20, can set off the warning too.
 
-"RTP per shot fired" values each simulated roll at its capture chance × multiplier. "Paid out by the rolls" adds up the actual random wins; it has the same average but is much noisier because of the rare x75.
+"RTP per shot fired" values each simulated roll at its capture chance × prize. "Paid out by the rolls" adds up the actual random wins; it has the same average but is much noisier because of the rare big prizes.
 
 ## Server
 
-`server/` is an Express + Postgres API. It needs the `src/` folder beside it, because both read `bet-steps.json`, `multipliers.json`, `calibration.json`, `daily.json` and `cosmetics.json` there.
+`server/` is an Express + Postgres API. It needs the `src/` folder beside it, because both read `bet-steps.json`, `multipliers.json`, `hp.json`, `calibration.json`, `daily.json` and `cosmetics.json` there.
 
     cd server && npm install
     npm run seed                 # test player with 100000 coins; prints a password and a token
@@ -91,7 +104,7 @@ The game logs its real hit rate per bet step to the console every 60 seconds, an
 
 - The server owns the balance. The browser stores only the login token, asks for the balance when it loads, and shows results at once while the server catches up. If the two disagree, or the server refuses a shot, the server's balance is taken and the number flashes red.
 - `POST /api/signup` and `/api/login` take `{"username", "password"}`. 5 requests a minute per IP, both together. Passwords are stored as salted scrypt hashes. There is no password reset.
-- `POST /api/shot` stores one finished shot, sent the moment it hits a fish or uses its last bounce: `{"bet", "species", "hit", "captured"}`, with `species` null for a miss. It needs a bearer token and an `Idempotency-Key` header. 40 requests a second per player. The server works out the win as bet × multiplier, and stores the debit, the win and the shot in one transaction. Any payout in the request is ignored.
+- `POST /api/shot` stores one finished shot, sent the moment it hits a fish or uses its last bounce: `{"bet", "species", "hit", "captured", "fish"}`, with `species` null for a miss. `fish` is the page's own name for that one fish, so that the server can add up the player's earlier hits on it. It needs a bearer token and an `Idempotency-Key` header. 40 requests a second per player. The server works out the win from the bets it has stored for that fish (see the capture model), and stores the debit, the win and the shot in one transaction. Any payout in the request is ignored.
 - Signing up, logging in and `GET /api/me` also return `odds`, the capture chances for 0 to 4 bots from `src/calibration.json`. The game rolls from those. `chances` repeats the ones for no bots, for pages opened before there were bots. The session report compares with the usual table of 3 bots, because the number of bots at each shot is not stored.
 - `POST /api/daily` gives 500 coins (ledger kind `daily`) if the balance is under 2,000 and the player's last daily coins were more than 20 hours ago, or never. It returns the balance and `next_daily_at`, or 409 `too_soon` or `balance_too_high` with the same fields. `next_daily_at` is null when there is no wait. The figures are in `src/daily.json`. The game shows a "Get coins" button when a player can have them.
 - `GET /api/online` returns how many players were seen in the last 90 seconds. The game asks once a minute while it is on screen.
@@ -169,161 +182,168 @@ The return with the reference style, by number of bots at the table:
 
 | Bots | Bet 1 | Bet 2 | Bet 5 | Bet 10 | Bet 20 |
 | --- | --- | --- | --- | --- | --- |
-| 0 | 0.950 | 0.952 | 0.954 | 0.952 | 0.953 |
-| 1 | 0.953 | 0.952 | 0.948 | 0.952 | 0.950 |
-| 2 | 0.950 | 0.950 | 0.949 | 0.947 | 0.951 |
-| 3 | 0.954 | 0.949 | 0.949 | 0.953 | 0.950 |
-| 4 | 0.950 | 0.949 | 0.950 | 0.949 | 0.950 |
-| 6 | 0.947 | 0.948 | 0.947 | 0.953 | 0.951 |
-| coming and going, as in the game | 0.945 | 0.945 | 0.945 | 0.949 | 0.950 |
-| 2 minus 4 | -0.000 | 0.001 | -0.001 | -0.002 | 0.001 |
+| 0 | 0.949 | 0.948 | 0.954 | 0.951 | 0.951 |
+| 1 | 0.953 | 0.948 | 0.950 | 0.951 | 0.950 |
+| 2 | 0.957 | 0.950 | 0.950 | 0.952 | 0.950 |
+| 3 | 0.952 | 0.951 | 0.949 | 0.952 | 0.951 |
+| 4 | 0.952 | 0.949 | 0.953 | 0.945 | 0.949 |
+| 6 | 0.954 | 0.947 | 0.948 | 0.947 | 0.954 |
+| coming and going, as in the game | 0.946 | 0.949 | 0.944 | 0.946 | 0.948 |
+| 2 minus 4 | 0.005 | 0.001 | -0.003 | 0.008 | 0.001 |
 
 Bots at the table in the game, by share of the time (average 2.93):
 
 | 0 | 1 | 2 | 3 | 4 |
 | --- | --- | --- | --- | --- |
-| 1% | 5% | 19% | 49% | 26% |
+| 2% | 4% | 19% | 49% | 26% |
 
 Every style at every table. None may return more than 1.00 per shot fired; lock styles also have a floor (hit rate in brackets). Enforced with 0 to 4 bots, the most the game can seat; more than that is only reported:
 
 | Style | Bots | Bet 1 | Bet 2 | Bet 5 | Bet 10 | Bet 20 | Floor | Result |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| auto-fire + target lock | 0 | 0.950 (94%) | 0.952 (93%) | 0.954 (97%) | 0.952 (97%) | 0.953 (99%) | 0.93 | PASS |
-| auto-fire + target lock | 1 | 0.953 (94%) | 0.952 (93%) | 0.948 (97%) | 0.952 (97%) | 0.950 (99%) | 0.93 | PASS |
-| auto-fire + target lock | 2 | 0.950 (94%) | 0.950 (93%) | 0.949 (97%) | 0.947 (97%) | 0.951 (99%) | 0.93 | PASS |
-| auto-fire + target lock | 3 | 0.954 (94%) | 0.949 (93%) | 0.949 (97%) | 0.953 (96%) | 0.950 (99%) | 0.93 | PASS |
-| auto-fire + target lock | 4 | 0.950 (93%) | 0.949 (92%) | 0.950 (96%) | 0.949 (96%) | 0.950 (99%) | 0.93 | PASS |
-| auto-fire + target lock | 6 | 0.947 (93%) | 0.948 (92%) | 0.947 (96%) | 0.953 (96%) | 0.951 (98%) | 0.93 | PASS |
-| auto-fire + target lock | as in the game | 0.945 (93%) | 0.945 (93%) | 0.945 (97%) | 0.949 (97%) | 0.950 (99%) | 0.93 | PASS |
-| lock, minnows only | 0 | 0.929 (93%) | 0.929 (93%) | 0.936 (97%) | 0.938 (97%) | 0.941 (99%) | 0.91 | PASS |
-| lock, minnows only | 1 | 0.926 (93%) | 0.924 (93%) | 0.932 (97%) | 0.938 (97%) | 0.940 (99%) | 0.91 | PASS |
-| lock, minnows only | 2 | 0.921 (93%) | 0.917 (93%) | 0.935 (97%) | 0.936 (97%) | 0.937 (99%) | 0.91 | PASS |
-| lock, minnows only | 3 | 0.920 (92%) | 0.922 (92%) | 0.931 (97%) | 0.937 (97%) | 0.937 (99%) | 0.91 | PASS |
-| lock, minnows only | 4 | 0.917 (92%) | 0.921 (91%) | 0.935 (96%) | 0.938 (96%) | 0.935 (99%) | 0.91 | PASS |
-| lock, minnows only | 6 | **0.906** (91%) | **0.905** (91%) | 0.928 (96%) | 0.932 (95%) | 0.931 (98%) | 0.91 | **OUTSIDE** (report only) |
-| lock, minnows only | as in the game | 0.918 (92%) | 0.913 (92%) | 0.932 (97%) | 0.935 (96%) | 0.939 (99%) | 0.91 | PASS |
-| lock, biggest fish only | 0 | 0.983 (97%) | 0.982 (96%) | 0.961 (99%) | 0.962 (98%) | 0.953 (99%) | 0.93 | PASS |
-| lock, biggest fish only | 1 | 0.982 (97%) | 0.981 (96%) | 0.957 (99%) | 0.965 (98%) | 0.954 (99%) | 0.93 | PASS |
-| lock, biggest fish only | 2 | 0.976 (97%) | 0.978 (97%) | 0.965 (99%) | 0.959 (98%) | 0.952 (99%) | 0.93 | PASS |
-| lock, biggest fish only | 3 | 0.984 (97%) | 0.980 (96%) | 0.963 (98%) | 0.961 (98%) | 0.956 (99%) | 0.93 | PASS |
-| lock, biggest fish only | 4 | 0.991 (96%) | 0.989 (96%) | 0.971 (98%) | 0.964 (98%) | 0.951 (99%) | 0.93 | PASS |
-| lock, biggest fish only | 6 | 0.996 (96%) | 0.997 (96%) | 0.969 (98%) | 0.976 (98%) | 0.958 (99%) | 0.93 | PASS |
-| lock, biggest fish only | as in the game | 0.978 (97%) | 0.980 (96%) | 0.963 (98%) | 0.966 (98%) | 0.954 (99%) | 0.93 | PASS |
-| auto-fire, no lock | 0 | 0.798 (81%) | 0.793 (80%) | 0.871 (91%) | 0.871 (90%) | 0.912 (96%) | none | PASS |
-| auto-fire, no lock | 1 | 0.798 (82%) | 0.798 (81%) | 0.870 (91%) | 0.874 (90%) | 0.910 (96%) | none | PASS |
-| auto-fire, no lock | 2 | 0.799 (82%) | 0.791 (81%) | 0.875 (91%) | 0.874 (91%) | 0.919 (96%) | none | PASS |
-| auto-fire, no lock | 3 | 0.804 (82%) | 0.799 (81%) | 0.872 (91%) | 0.875 (91%) | 0.912 (96%) | none | PASS |
-| auto-fire, no lock | 4 | 0.806 (82%) | 0.796 (80%) | 0.879 (91%) | 0.877 (90%) | 0.916 (96%) | none | PASS |
-| auto-fire, no lock | 6 | 0.796 (81%) | 0.796 (80%) | 0.878 (90%) | 0.875 (89%) | 0.915 (95%) | none | PASS |
-| auto-fire, no lock | as in the game | 0.799 (82%) | 0.794 (80%) | 0.873 (91%) | 0.867 (90%) | 0.908 (95%) | none | PASS |
-| aiming by hand | 0 | 0.907 (92%) | 0.916 (92%) | 0.936 (97%) | 0.940 (97%) | 0.939 (99%) | none | PASS |
-| aiming by hand | 1 | 0.907 (93%) | 0.918 (92%) | 0.934 (97%) | 0.940 (97%) | 0.942 (99%) | none | PASS |
-| aiming by hand | 2 | 0.901 (93%) | 0.913 (93%) | 0.930 (97%) | 0.932 (97%) | 0.943 (99%) | none | PASS |
-| aiming by hand | 3 | 0.904 (93%) | 0.916 (92%) | 0.925 (97%) | 0.934 (97%) | 0.935 (99%) | none | PASS |
-| aiming by hand | 4 | 0.894 (92%) | 0.904 (92%) | 0.927 (97%) | 0.929 (97%) | 0.935 (99%) | none | PASS |
-| aiming by hand | 6 | 0.886 (92%) | 0.904 (92%) | 0.922 (96%) | 0.930 (96%) | 0.933 (98%) | none | PASS |
-| aiming by hand | as in the game | 0.898 (92%) | 0.907 (92%) | 0.926 (97%) | 0.932 (97%) | 0.937 (99%) | none | PASS |
-| minnows only, clear shots only | 0 | 0.775 (80%) | 0.758 (79%) | 0.828 (91%) | 0.826 (91%) | 0.850 (97%) | 0.75 (report only) | PASS |
-| minnows only, clear shots only | 1 | 0.764 (79%) | 0.752 (78%) | 0.820 (91%) | 0.814 (91%) | 0.847 (97%) | 0.75 (report only) | PASS |
-| minnows only, clear shots only | 2 | 0.751 (79%) | **0.742** (78%) | 0.808 (91%) | 0.810 (91%) | 0.838 (97%) | 0.75 (report only) | **LOW** |
-| minnows only, clear shots only | 3 | 0.756 (78%) | **0.737** (77%) | 0.808 (91%) | 0.805 (90%) | 0.837 (97%) | 0.75 (report only) | **LOW** |
-| minnows only, clear shots only | 4 | 0.752 (77%) | **0.736** (76%) | 0.801 (90%) | 0.800 (90%) | 0.831 (97%) | 0.75 (report only) | **LOW** |
-| minnows only, clear shots only | 6 | **0.720** (76%) | **0.713** (75%) | 0.792 (89%) | 0.785 (88%) | 0.815 (96%) | 0.75 (report only) | **LOW** |
-| minnows only, clear shots only | as in the game | 0.757 (78%) | **0.743** (77%) | 0.809 (91%) | 0.810 (90%) | 0.836 (97%) | 0.75 (report only) | **LOW** |
+| auto-fire + target lock | 0 | 0.949 (94%) | 0.948 (93%) | 0.954 (97%) | 0.951 (97%) | 0.951 (99%) | 0.93 | PASS |
+| auto-fire + target lock | 1 | 0.953 (94%) | 0.948 (93%) | 0.950 (97%) | 0.951 (97%) | 0.950 (99%) | 0.93 | PASS |
+| auto-fire + target lock | 2 | 0.957 (94%) | 0.950 (93%) | 0.950 (97%) | 0.952 (97%) | 0.950 (99%) | 0.93 | PASS |
+| auto-fire + target lock | 3 | 0.952 (94%) | 0.951 (93%) | 0.949 (97%) | 0.952 (97%) | 0.951 (99%) | 0.93 | PASS |
+| auto-fire + target lock | 4 | 0.952 (93%) | 0.949 (93%) | 0.953 (97%) | 0.945 (96%) | 0.949 (99%) | 0.93 | PASS |
+| auto-fire + target lock | 6 | 0.954 (93%) | 0.947 (92%) | 0.948 (96%) | 0.947 (96%) | 0.954 (98%) | 0.93 | PASS |
+| auto-fire + target lock | as in the game | 0.946 (93%) | 0.949 (93%) | 0.944 (97%) | 0.946 (97%) | 0.948 (99%) | 0.93 | PASS |
+| lock, minnows only | 0 | 0.931 (93%) | 0.928 (93%) | 0.938 (97%) | 0.940 (97%) | 0.938 (99%) | 0.91 | PASS |
+| lock, minnows only | 1 | 0.926 (93%) | 0.923 (93%) | 0.938 (97%) | 0.932 (97%) | 0.932 (99%) | 0.91 | PASS |
+| lock, minnows only | 2 | 0.917 (93%) | 0.921 (93%) | 0.928 (97%) | 0.938 (97%) | 0.943 (99%) | 0.91 | PASS |
+| lock, minnows only | 3 | 0.917 (93%) | 0.921 (92%) | 0.927 (97%) | 0.936 (97%) | 0.936 (99%) | 0.91 | PASS |
+| lock, minnows only | 4 | 0.910 (92%) | 0.913 (92%) | 0.931 (97%) | 0.929 (96%) | 0.937 (99%) | 0.91 | PASS |
+| lock, minnows only | 6 | **0.906** (92%) | 0.911 (91%) | 0.932 (96%) | 0.930 (96%) | 0.942 (98%) | 0.91 | **OUTSIDE** (report only) |
+| lock, minnows only | as in the game | 0.919 (93%) | 0.914 (92%) | 0.926 (97%) | 0.934 (97%) | 0.938 (99%) | 0.91 | PASS |
+| lock, biggest fish only | 0 | 0.979 (97%) | 0.979 (96%) | 0.968 (99%) | 0.967 (98%) | 0.953 (99%) | 0.93 | PASS |
+| lock, biggest fish only | 1 | 0.983 (97%) | 0.979 (96%) | 0.954 (99%) | 0.967 (98%) | 0.953 (99%) | 0.93 | PASS |
+| lock, biggest fish only | 2 | 0.975 (97%) | 0.983 (97%) | 0.967 (99%) | 0.960 (98%) | 0.955 (99%) | 0.93 | PASS |
+| lock, biggest fish only | 3 | 0.986 (97%) | 0.984 (96%) | 0.958 (98%) | 0.962 (98%) | 0.958 (99%) | 0.93 | PASS |
+| lock, biggest fish only | 4 | 0.986 (96%) | 0.983 (96%) | 0.967 (98%) | 0.961 (98%) | 0.951 (99%) | 0.93 | PASS |
+| lock, biggest fish only | 6 | 0.995 (96%) | 0.992 (96%) | 0.972 (98%) | 0.972 (98%) | 0.959 (99%) | 0.93 | PASS |
+| lock, biggest fish only | as in the game | 0.975 (97%) | 0.984 (96%) | 0.959 (98%) | 0.959 (98%) | 0.947 (99%) | 0.93 | PASS |
+| auto-fire, no lock | 0 | 0.794 (81%) | 0.794 (80%) | 0.874 (91%) | 0.870 (90%) | 0.915 (96%) | none | PASS |
+| auto-fire, no lock | 1 | 0.799 (82%) | 0.794 (81%) | 0.873 (91%) | 0.873 (91%) | 0.919 (96%) | none | PASS |
+| auto-fire, no lock | 2 | 0.805 (83%) | 0.796 (82%) | 0.874 (91%) | 0.874 (91%) | 0.911 (96%) | none | PASS |
+| auto-fire, no lock | 3 | 0.802 (82%) | 0.801 (81%) | 0.872 (91%) | 0.874 (90%) | 0.914 (96%) | none | PASS |
+| auto-fire, no lock | 4 | 0.801 (82%) | 0.801 (81%) | 0.879 (91%) | 0.874 (90%) | 0.914 (95%) | none | PASS |
+| auto-fire, no lock | 6 | 0.802 (81%) | 0.795 (80%) | 0.872 (90%) | 0.872 (90%) | 0.911 (95%) | none | PASS |
+| auto-fire, no lock | as in the game | 0.797 (81%) | 0.800 (81%) | 0.874 (91%) | 0.871 (90%) | 0.907 (96%) | none | PASS |
+| aiming by hand | 0 | 0.910 (93%) | 0.916 (92%) | 0.943 (97%) | 0.947 (97%) | 0.945 (99%) | none | PASS |
+| aiming by hand | 1 | 0.911 (93%) | 0.912 (93%) | 0.934 (97%) | 0.943 (97%) | 0.939 (99%) | none | PASS |
+| aiming by hand | 2 | 0.904 (93%) | 0.913 (93%) | 0.930 (97%) | 0.931 (97%) | 0.940 (99%) | none | PASS |
+| aiming by hand | 3 | 0.905 (93%) | 0.915 (92%) | 0.928 (97%) | 0.941 (97%) | 0.936 (99%) | none | PASS |
+| aiming by hand | 4 | 0.898 (93%) | 0.904 (92%) | 0.922 (97%) | 0.932 (97%) | 0.934 (99%) | none | PASS |
+| aiming by hand | 6 | 0.891 (92%) | 0.901 (92%) | 0.922 (96%) | 0.927 (96%) | 0.935 (98%) | none | PASS |
+| aiming by hand | as in the game | 0.900 (93%) | 0.905 (92%) | 0.924 (97%) | 0.930 (97%) | 0.934 (99%) | none | PASS |
+| minnows only, clear shots only | 0 | 0.774 (80%) | 0.758 (79%) | 0.831 (92%) | 0.828 (91%) | 0.852 (97%) | 0.75 (report only) | PASS |
+| minnows only, clear shots only | 1 | 0.770 (79%) | 0.751 (78%) | 0.823 (92%) | 0.823 (91%) | 0.842 (97%) | 0.75 (report only) | PASS |
+| minnows only, clear shots only | 2 | 0.761 (79%) | **0.741** (78%) | 0.806 (91%) | 0.805 (91%) | 0.840 (97%) | 0.75 (report only) | **LOW** |
+| minnows only, clear shots only | 3 | 0.760 (78%) | **0.740** (77%) | 0.808 (91%) | 0.805 (90%) | 0.832 (97%) | 0.75 (report only) | **LOW** |
+| minnows only, clear shots only | 4 | 0.750 (77%) | **0.740** (76%) | 0.803 (90%) | 0.803 (90%) | 0.833 (97%) | 0.75 (report only) | **LOW** |
+| minnows only, clear shots only | 6 | **0.730** (76%) | **0.720** (75%) | 0.797 (89%) | 0.793 (89%) | 0.820 (96%) | 0.75 (report only) | **LOW** |
+| minnows only, clear shots only | as in the game | 0.756 (78%) | **0.746** (77%) | 0.810 (91%) | 0.810 (90%) | 0.837 (97%) | 0.75 (report only) | **LOW** |
+| lock, worn down at the lowest bet | 0 | 0.949 (94%) | 0.929 (93%) | 0.939 (96%) | 0.947 (96%) | 0.944 (97%) | none | PASS |
+| lock, worn down at the lowest bet | 1 | 0.951 (94%) | 0.935 (94%) | 0.946 (96%) | 0.944 (96%) | 0.947 (97%) | none | PASS |
+| lock, worn down at the lowest bet | 2 | 0.953 (94%) | 0.940 (94%) | 0.944 (96%) | 0.944 (96%) | 0.951 (97%) | none | PASS |
+| lock, worn down at the lowest bet | 3 | 0.953 (94%) | 0.943 (93%) | 0.948 (95%) | 0.951 (95%) | 0.951 (96%) | none | PASS |
+| lock, worn down at the lowest bet | 4 | 0.948 (93%) | 0.942 (93%) | 0.955 (95%) | 0.954 (95%) | 0.949 (96%) | none | PASS |
+| lock, worn down at the lowest bet | 6 | 0.951 (93%) | 0.947 (93%) | 0.963 (94%) | 0.963 (94%) | 0.965 (95%) | none | PASS |
+| lock, worn down at the lowest bet | as in the game | 0.942 (94%) | 0.938 (93%) | 0.946 (95%) | 0.946 (95%) | 0.943 (96%) | none | PASS |
 
 Capture chance per roll, once at zero HP:
 
-| Bots | Bet | minnow x3 | clownfish x5 | puffer x10 | turtle x20 | shark x50 | dragon x75 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 0 | 1 | 80.44% | 33.90% | 15.69% | 7.34% | 2.31% | 1.43% |
-| 0 | 2 | 79.65% | 33.65% | 15.58% | 7.28% | 2.29% | 1.42% |
-| 0 | 5 | 72.58% | 31.37% | 14.54% | 6.81% | 2.15% | 1.33% |
-| 0 | 10 | 71.97% | 31.17% | 14.45% | 6.77% | 2.14% | 1.32% |
-| 0 | 20 | 68.39% | 29.98% | 13.90% | 6.51% | 2.06% | 1.27% |
-| 1 | 1 | 83.67% | 34.89% | 16.14% | 7.55% | 2.37% | 1.47% |
-| 1 | 2 | 82.51% | 34.54% | 15.98% | 7.47% | 2.35% | 1.46% |
-| 1 | 5 | 75.22% | 32.23% | 14.93% | 6.99% | 2.20% | 1.37% |
-| 1 | 10 | 74.21% | 31.91% | 14.78% | 6.92% | 2.18% | 1.35% |
-| 1 | 20 | 70.64% | 30.73% | 14.25% | 6.67% | 2.11% | 1.31% |
-| 2 | 1 | 86.80% | 35.84% | 16.57% | 7.74% | 2.43% | 1.51% |
-| 2 | 2 | 85.38% | 35.42% | 16.38% | 7.65% | 2.40% | 1.50% |
-| 2 | 5 | 78.00% | 33.13% | 15.34% | 7.18% | 2.26% | 1.40% |
-| 2 | 10 | 76.80% | 32.75% | 15.16% | 7.10% | 2.24% | 1.39% |
-| 2 | 20 | 72.96% | 31.50% | 14.60% | 6.83% | 2.16% | 1.34% |
-| 3 | 1 | 93.19% | 37.73% | 17.42% | 8.13% | 2.54% | 1.59% |
-| 3 | 2 | 90.57% | 36.96% | 17.08% | 7.98% | 2.49% | 1.56% |
-| 3 | 5 | 81.68% | 34.28% | 15.86% | 7.42% | 2.33% | 1.45% |
-| 3 | 10 | 80.59% | 33.94% | 15.71% | 7.35% | 2.31% | 1.44% |
-| 3 | 20 | 76.07% | 32.51% | 15.06% | 7.05% | 2.22% | 1.38% |
-| 4 | 1 | 99.10% | 39.40% | 18.18% | 8.48% | 2.64% | 1.66% |
-| 4 | 2 | 96.08% | 38.55% | 17.80% | 8.31% | 2.59% | 1.62% |
-| 4 | 5 | 85.95% | 35.59% | 16.46% | 7.69% | 2.41% | 1.50% |
-| 4 | 10 | 84.24% | 35.07% | 16.22% | 7.58% | 2.38% | 1.48% |
-| 4 | 20 | 78.81% | 33.38% | 15.45% | 7.23% | 2.28% | 1.41% |
-| 6 | 1 | 100.00% | 42.57% | 19.61% | 9.13% | 2.83% | 1.78% |
-| 6 | 2 | 100.00% | 41.33% | 19.05% | 8.88% | 2.75% | 1.73% |
-| 6 | 5 | 92.93% | 37.65% | 17.39% | 8.12% | 2.54% | 1.59% |
-| 6 | 10 | 90.98% | 37.08% | 17.13% | 8.00% | 2.50% | 1.56% |
-| 6 | 20 | 84.07% | 35.02% | 16.20% | 7.57% | 2.38% | 1.48% |
+| Bots | Bet | minnow x3 | clownfish x5 | puffer x10 | turtle x20 | shark x50 | dragon x75 | kraken x200 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 1 | 81.47% | 34.22% | 15.83% | 7.40% | 2.33% | 1.45% | 0.41% |
+| 0 | 2 | 80.48% | 33.91% | 15.69% | 7.34% | 2.31% | 1.43% | 0.41% |
+| 0 | 5 | 73.64% | 31.72% | 14.70% | 6.88% | 2.17% | 1.35% | 0.38% |
+| 0 | 10 | 73.16% | 31.56% | 14.63% | 6.85% | 2.16% | 1.34% | 0.38% |
+| 0 | 20 | 69.34% | 30.30% | 14.05% | 6.58% | 2.08% | 1.29% | 0.37% |
+| 1 | 1 | 84.90% | 35.27% | 16.31% | 7.62% | 2.39% | 1.49% | 0.42% |
+| 1 | 2 | 83.53% | 34.85% | 16.12% | 7.54% | 2.37% | 1.47% | 0.42% |
+| 1 | 5 | 76.27% | 32.58% | 15.09% | 7.06% | 2.23% | 1.38% | 0.39% |
+| 1 | 10 | 75.36% | 32.28% | 14.95% | 7.00% | 2.21% | 1.37% | 0.39% |
+| 1 | 20 | 71.66% | 31.07% | 14.40% | 6.74% | 2.13% | 1.32% | 0.38% |
+| 2 | 1 | 88.35% | 36.31% | 16.78% | 7.84% | 2.45% | 1.53% | 0.44% |
+| 2 | 2 | 86.78% | 35.84% | 16.57% | 7.74% | 2.43% | 1.51% | 0.43% |
+| 2 | 5 | 78.94% | 33.42% | 15.47% | 7.24% | 2.28% | 1.41% | 0.40% |
+| 2 | 10 | 77.69% | 33.03% | 15.29% | 7.15% | 2.25% | 1.40% | 0.40% |
+| 2 | 20 | 73.92% | 31.81% | 14.74% | 6.90% | 2.18% | 1.35% | 0.39% |
+| 3 | 1 | 94.49% | 38.10% | 17.59% | 8.21% | 2.56% | 1.60% | 0.46% |
+| 3 | 2 | 92.21% | 37.44% | 17.30% | 8.08% | 2.52% | 1.58% | 0.45% |
+| 3 | 5 | 83.02% | 34.69% | 16.05% | 7.50% | 2.36% | 1.47% | 0.42% |
+| 3 | 10 | 81.93% | 34.36% | 15.90% | 7.43% | 2.34% | 1.45% | 0.41% |
+| 3 | 20 | 77.13% | 32.85% | 15.21% | 7.12% | 2.24% | 1.39% | 0.40% |
+| 4 | 1 | 100.00% | 39.92% | 18.41% | 8.59% | 2.67% | 1.68% | 0.48% |
+| 4 | 2 | 97.74% | 39.02% | 18.01% | 8.40% | 2.62% | 1.64% | 0.47% |
+| 4 | 5 | 87.50% | 36.05% | 16.67% | 7.79% | 2.44% | 1.52% | 0.43% |
+| 4 | 10 | 85.28% | 35.39% | 16.36% | 7.65% | 2.40% | 1.49% | 0.43% |
+| 4 | 20 | 80.12% | 33.80% | 15.64% | 7.32% | 2.30% | 1.43% | 0.41% |
+| 6 | 1 | 100.00% | 43.19% | 19.89% | 9.26% | 2.86% | 1.81% | 0.51% |
+| 6 | 2 | 100.00% | 41.78% | 19.25% | 8.97% | 2.78% | 1.75% | 0.50% |
+| 6 | 5 | 94.93% | 38.22% | 17.65% | 8.24% | 2.57% | 1.61% | 0.46% |
+| 6 | 10 | 91.86% | 37.34% | 17.25% | 8.05% | 2.52% | 1.57% | 0.45% |
+| 6 | 20 | 85.79% | 35.54% | 16.43% | 7.68% | 2.41% | 1.50% | 0.43% |
 
 **The rest is with 3 bots and the reference style.**
 
 | Bet | Shots/sec | RTP per shot fired | Std. error | RTP per hit | Hit rate | Shots per capture | Paid out by the rolls |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 8 | 0.9535 | 0.0018 | 1.0189 | 93.6% | 8.7 | 0.955 ± 0.006 |
-| 2 | 9 | 0.9487 | 0.0021 | 1.0212 | 92.9% | 8.8 | 0.956 ± 0.006 |
-| 5 | 10 | 0.9489 | 0.0018 | 0.9804 | 96.8% | 9.0 | 0.951 ± 0.006 |
-| 10 | 11 | 0.9529 | 0.0015 | 0.9879 | 96.5% | 9.1 | 0.952 ± 0.006 |
-| 20 | 12 | 0.9499 | 0.0024 | 0.9623 | 98.7% | 9.3 | 0.957 ± 0.006 |
+| 1 | 8 | 0.9522 | 0.0022 | 1.0168 | 93.6% | 8.8 | 0.943 ± 0.006 |
+| 2 | 9 | 0.9509 | 0.0016 | 1.0230 | 92.9% | 9.0 | 0.958 ± 0.006 |
+| 5 | 10 | 0.9493 | 0.0019 | 0.9797 | 96.9% | 9.1 | 0.954 ± 0.006 |
+| 10 | 11 | 0.9522 | 0.0025 | 0.9858 | 96.6% | 9.3 | 0.949 ± 0.006 |
+| 20 | 12 | 0.9510 | 0.0024 | 0.9630 | 98.8% | 9.5 | 0.946 ± 0.006 |
 
 Hits to bring a fish to zero HP, measured on every fish that got there:
 
-| Bet | minnow x3 | clownfish x5 | puffer x10 | turtle x20 | shark x50 | dragon x75 |
-| --- | --- | --- | --- | --- | --- | --- |
-| HP | 1 | 1 | 2 | 4 | 9 | 20 |
-| 1 | 1.00 | 1.00 | 2.00 | 4.00 | 9.00 | 20.00 |
-| 2 | 1.00 | 1.00 | 2.00 | 4.00 | 9.00 | 20.00 |
-| 5 | 1.00 | 1.00 | 2.00 | 4.00 | 9.00 | 20.00 |
-| 10 | 1.00 | 1.00 | 2.00 | 4.00 | 9.00 | 20.00 |
-| 20 | 1.00 | 1.00 | 2.00 | 4.00 | 9.00 | 20.00 |
+| Bet | minnow x3 | clownfish x5 | puffer x10 | turtle x20 | shark x50 | dragon x75 | kraken x200 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| HP | 1 | 1 | 2 | 4 | 9 | 20 | 60 |
+| 1 | 1.00 | 1.00 | 2.00 | 4.00 | 9.00 | 20.00 | 60.00 |
+| 2 | 1.00 | 1.00 | 2.00 | 4.00 | 9.00 | 20.00 | 60.00 |
+| 5 | 1.00 | 1.00 | 2.00 | 4.00 | 9.00 | 20.00 | 60.00 |
+| 10 | 1.00 | 1.00 | 2.00 | 4.00 | 9.00 | 20.00 | 60.00 |
+| 20 | 1.00 | 1.00 | 2.00 | 4.00 | 9.00 | 20.00 | 60.00 |
 
 Average hits to capture a fish fought to the end (HP + 1 / chance):
 
-| Bet | minnow x3 | clownfish x5 | puffer x10 | turtle x20 | shark x50 | dragon x75 |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | 2.1 | 3.7 | 7.7 | 16.3 | 48.4 | 82.9 |
-| 2 | 2.1 | 3.7 | 7.9 | 16.5 | 49.1 | 84.2 |
-| 5 | 2.2 | 3.9 | 8.3 | 17.5 | 51.9 | 89.0 |
-| 10 | 2.2 | 3.9 | 8.4 | 17.6 | 52.3 | 89.6 |
-| 20 | 2.3 | 4.1 | 8.6 | 18.2 | 54.0 | 92.6 |
+| Bet | minnow x3 | clownfish x5 | puffer x10 | turtle x20 | shark x50 | dragon x75 | kraken x200 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 2.1 | 3.6 | 7.7 | 16.2 | 48.0 | 82.3 | 279.4 |
+| 2 | 2.1 | 3.7 | 7.8 | 16.4 | 48.6 | 83.4 | 283.0 |
+| 5 | 2.2 | 3.9 | 8.2 | 17.3 | 51.4 | 88.2 | 299.3 |
+| 10 | 2.2 | 3.9 | 8.3 | 17.5 | 51.8 | 88.8 | 301.5 |
+| 20 | 2.3 | 4.0 | 8.6 | 18.1 | 53.6 | 91.9 | 311.8 |
 
 Shots spent per capture, counting misses and fish that got away:
 
-| Bet | minnow x3 | clownfish x5 | puffer x10 | turtle x20 | shark x50 | dragon x75 |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | 2.4 | 4.2 | 9.1 | 20.1 | 73.8 | 125.0 |
-| 2 | 2.4 | 4.2 | 9.2 | 20.0 | 70.9 | 122.0 |
-| 5 | 2.4 | 4.2 | 9.3 | 20.6 | 66.3 | 124.5 |
-| 10 | 2.4 | 4.3 | 9.2 | 20.2 | 66.8 | 123.6 |
-| 20 | 2.5 | 4.3 | 9.3 | 19.8 | 66.0 | 114.4 |
+| Bet | minnow x3 | clownfish x5 | puffer x10 | turtle x20 | shark x50 | dragon x75 | kraken x200 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 2.3 | 4.1 | 9.0 | 20.1 | 75.8 | 134.1 | 379.0 |
+| 2 | 2.4 | 4.1 | 9.1 | 19.9 | 68.9 | 127.5 | 344.9 |
+| 5 | 2.4 | 4.2 | 9.1 | 20.1 | 68.0 | 121.5 | 278.9 |
+| 10 | 2.4 | 4.2 | 9.1 | 20.3 | 67.8 | 112.9 | 415.0 |
+| 20 | 2.5 | 4.3 | 9.2 | 19.8 | 67.2 | 116.2 | 431.6 |
 
 Escape rate: of the fish that took at least one hit, how many left the screen uncaptured:
 
-| Bet | minnow x3 | clownfish x5 | puffer x10 | turtle x20 | shark x50 | dragon x75 |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | 1.7% | 4.6% | 7.7% | 15.5% | 62.6% | 59.8% |
-| 2 | 1.5% | 3.9% | 6.6% | 13.9% | 58.8% | 55.0% |
-| 5 | 1.4% | 3.8% | 5.7% | 13.2% | 55.2% | 52.9% |
-| 10 | 1.2% | 3.0% | 5.2% | 10.9% | 52.9% | 48.4% |
-| 20 | 1.0% | 2.8% | 4.2% | 9.7% | 49.2% | 44.9% |
+| Bet | minnow x3 | clownfish x5 | puffer x10 | turtle x20 | shark x50 | dragon x75 | kraken x200 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 1.7% | 4.3% | 7.4% | 16.2% | 63.5% | 60.5% | 25.9% |
+| 2 | 1.3% | 3.8% | 6.4% | 13.9% | 58.7% | 59.1% | 18.3% |
+| 5 | 1.4% | 3.5% | 6.0% | 12.9% | 56.0% | 53.1% | 10.7% |
+| 10 | 1.1% | 2.9% | 5.3% | 10.7% | 52.5% | 47.1% | 19.7% |
+| 20 | 1.1% | 2.9% | 4.7% | 10.0% | 50.2% | 46.1% | 12.3% |
 
 Taken by a bot: of the fish the player hit at least once, how many a bot caught:
 
-| Bet | minnow x3 | clownfish x5 | puffer x10 | turtle x20 | shark x50 | dragon x75 |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | 10.4% | 13.5% | 21.5% | 27.9% | 11.1% | 9.9% |
-| 2 | 8.7% | 12.3% | 20.4% | 25.3% | 10.8% | 9.5% |
-| 5 | 10.2% | 12.3% | 20.3% | 25.4% | 10.1% | 9.7% |
-| 10 | 9.2% | 11.4% | 18.8% | 23.9% | 9.3% | 11.1% |
-| 20 | 9.3% | 11.8% | 18.5% | 22.4% | 9.8% | 9.6% |
+| Bet | minnow x3 | clownfish x5 | puffer x10 | turtle x20 | shark x50 | dragon x75 | kraken x200 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 10.5% | 13.1% | 21.1% | 27.3% | 10.3% | 11.2% | 32.9% |
+| 2 | 9.3% | 11.9% | 20.3% | 24.5% | 10.0% | 8.7% | 29.6% |
+| 5 | 9.7% | 12.1% | 20.4% | 24.3% | 10.3% | 9.1% | 23.2% |
+| 10 | 9.4% | 12.0% | 18.5% | 24.2% | 10.5% | 10.3% | 32.8% |
+| 20 | 9.5% | 11.3% | 18.2% | 21.8% | 9.4% | 8.7% | 29.8% |
 <!-- sim:end -->

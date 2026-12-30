@@ -11,22 +11,35 @@ class Pop extends Phaser.GameObjects.Image {
   private life = 1;
   private from = 1;
   private to = 1;
+  private wait = 0;
 
   constructor(scene: Phaser.Scene) {
     super(scene, 0, 0, ATLAS, 'glow');
     this.setDepth(50).setActive(false).setVisible(false);
   }
 
-  play(frame: string, x: number, y: number, from: number, to: number, life: number, tint: number): this {
+  play(frame: string, x: number, y: number, from: number, to: number, life: number, tint: number, texture = ATLAS): this {
+    this.wait = 0;
     this.age = 0;
     this.life = life;
     this.from = from;
     this.to = to;
-    return this.setFrame(frame).setPosition(x, y).setRotation(0).setFlipY(false).setScale(from).setAlpha(1)
+    return this.setTexture(texture, frame).setPosition(x, y).setRotation(0).setFlipY(false).setScale(from).setAlpha(1)
       .setTint(tint).setActive(true).setVisible(true);
   }
 
+  /** Starts this many seconds late. */
+  after(seconds: number): void {
+    this.wait = seconds;
+    this.setVisible(false);
+  }
+
   step(dt: number): void {
+    if (this.wait > 0) {
+      this.wait -= dt;
+      if (this.wait > 0) return;
+      this.setVisible(true);
+    }
     this.age += dt;
     const k = this.age / this.life;
     if (k >= 1) {
@@ -104,6 +117,10 @@ interface Show {
   /** Coins thrown up from the fish, by multiplier, and raining from the top. */
   coins(multiplier: number): number;
   rain: number;
+  /** Seconds after which the coins, and the rain, come again. */
+  again?: number[];
+  /** How long the flash takes to fade, in seconds. */
+  flash?: number;
   /** ms and strength, as a part of the screen's width. */
   shake?: [ms: number, strength: number];
 }
@@ -113,12 +130,14 @@ const SHOWS: Record<Tier, Show> = {
   small: { sparks: 6, bubbles: 3, burst: 0.7, coins: () => 0, rain: 0 },
   medium: { sparks: 18, bubbles: 7, burst: 1.1, coins: (m) => (m >= 20 ? 3 : 2), rain: 0, shake: [130, 0.0025] },
   large: { sparks: 40, bubbles: 14, burst: 1.9, coins: () => 18, rain: 0, shake: [320, 0.009] },
-  dragon: { sparks: 45, bubbles: 16, burst: 2.8, coins: () => 14, rain: 30, shake: [450, 0.011] },
+  dragon: { sparks: 45, bubbles: 16, burst: 2.8, coins: () => 14, rain: 30, flash: 0.6, shake: [450, 0.011] },
+  // More than the dragon by lasting longer, not by more at once: waves of coins and of rings in every colour.
+  kraken: { sparks: 70, bubbles: 24, burst: 3.6, coins: () => 30, rain: 30, again: [0.8, 1.7, 2.6], flash: 1.1, shake: [900, 0.015] },
 };
 /** The most of each kind alive at once, however much is caught: 190 in all. */
 const MOST = { sparks: 90, bubbles: 40, coins: 60 };
-const FLASH_TIME = 0.6; // seconds
 const FLASH_ALPHA = 0.8;
+const SPECTRUM = [0x8ff5ff, 0xa6b8ff, 0xe0a8ff, 0xffa8cf, 0xffe08a, 0xa8ffb4];
 
 export class Effects {
   private readonly texts: FloatingText[] = [];
@@ -130,6 +149,9 @@ export class Effects {
   private readonly coins: Phaser.GameObjects.Particles.ParticleEmitter;
   private readonly rain: Phaser.GameObjects.Particles.ParticleEmitter;
   private readonly flash: Phaser.GameObjects.Rectangle;
+  private fade = 1; // seconds the flash takes
+  /** Coins still to come from a kraken. */
+  private readonly waves: { wait: number; x: number; y: number; coins: number; rain: number }[] = [];
   private shaking = 0; // strength of the last shake
   private readonly calm = matchMedia('(prefers-reduced-motion: reduce)');
   private burstSpeed = 200;
@@ -219,7 +241,7 @@ export class Effects {
     const show = SHOWS[mine || tier === 'small' ? tier : 'medium'];
     const k = show.burst;
     // White silhouette of the fish swelling out, then rings, sparks and bubbles.
-    this.pop(fish.frame.name, fish.x, fish.y, 1, 1.35, 0.25, 0xffffff)
+    this.pop(fish.frame.name, fish.x, fish.y, 1, 1.35, 0.25, 0xffffff, fish.texture.key)
       .setTintFill(0xffffff).setRotation(fish.rotation).setFlipY(fish.flipY);
     this.pop('glow', fish.x, fish.y, 0.5 * k, 2.2 * k, 0.35, color);
     this.pop('ring', fish.x, fish.y, 0.2 * k, 1.7 * k, 0.45, color);
@@ -232,8 +254,17 @@ export class Effects {
     // Explode treats 0 as "the usual number".
     if (show.coins(multiplier)) this.coins.explode(show.coins(multiplier), fish.x, fish.y);
     if (show.rain) this.rain.explode(show.rain);
+    for (const wait of show.again ?? []) this.waves.push({ wait, x: fish.x, y: fish.y, coins: show.coins(multiplier), rain: show.rain });
     if (show.shake) this.shake(...show.shake);
-    if (tier === 'dragon') this.flash.setAlpha(this.calm.matches ? FLASH_ALPHA / 4 : FLASH_ALPHA).setVisible(true);
+    if (tier === 'kraken') {
+      SPECTRUM.forEach((tint, i) => {
+        this.pop('ring', fish.x, fish.y, 0.3, 6.5 + i * 0.4, 1.1, tint).after(i * 0.28);
+        this.pop('glow', fish.x, fish.y, 1, 5, 0.9, tint).after(i * 0.28);
+      });
+    }
+    if (!show.flash) return;
+    this.fade = show.flash;
+    this.flash.setAlpha(this.calm.matches ? FLASH_ALPHA / 4 : FLASH_ALPHA).setVisible(true);
   }
 
   /** A small shake never cuts a bigger one short. None for players who asked their device for less motion. */
@@ -253,8 +284,13 @@ export class Effects {
   update(dt: number): void {
     for (const p of this.pops) if (p.active) p.step(dt);
     for (const t of this.texts) if (t.active) t.step(dt);
+    for (const w of this.waves) if ((w.wait -= dt) <= 0) {
+      this.coins.explode(w.coins, w.x, w.y);
+      this.rain.explode(w.rain);
+    }
+    for (let i = this.waves.length; i--;) if (this.waves[i].wait <= 0) this.waves.splice(i, 1);
     if (this.flash.visible) {
-      this.flash.setAlpha(Math.max(0, this.flash.alpha - (FLASH_ALPHA / FLASH_TIME) * dt)).setVisible(this.flash.alpha > 0);
+      this.flash.setAlpha(Math.max(0, this.flash.alpha - (FLASH_ALPHA / this.fade) * dt)).setVisible(this.flash.alpha > 0);
     }
   }
 }

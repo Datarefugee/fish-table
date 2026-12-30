@@ -100,6 +100,9 @@ CREATE TABLE IF NOT EXISTS shots (
 );
 -- Coins won, worked out by the server when the shot was stored.
 ALTER TABLE shots ADD COLUMN IF NOT EXISTS win bigint NOT NULL DEFAULT 0 CHECK (win >= 0);
+-- Which fish was hit, as the player's page calls it. Adds up what the player spent on it.
+ALTER TABLE shots ADD COLUMN IF NOT EXISTS fish text;
+CREATE INDEX IF NOT EXISTS shots_fish ON shots (player_id, fish) WHERE fish IS NOT NULL;
 CREATE INDEX IF NOT EXISTS shots_player ON shots (player_id, id DESC);
 CREATE INDEX IF NOT EXISTS shots_session ON shots (session_id);
 CREATE INDEX IF NOT EXISTS shots_created ON shots (created_at);

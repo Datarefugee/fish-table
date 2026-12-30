@@ -1,5 +1,6 @@
 import { Account, api, ApiError, Balance, DailyWait, newKey } from './api';
-import { BET_STEPS, DAILY, Species } from './config';
+import { BET_STEPS, DAILY } from './config';
+import { FishState } from './core';
 import { Cosmetic, Kind, Wardrobe } from './cosmetics';
 
 /** Stop firing while this many finished shots wait for the server. */
@@ -14,7 +15,7 @@ export interface Ticket {
   readonly bet: number;
   readonly key: string;
   win: number;
-  outcome?: { species: string | null; hit: boolean; captured: boolean };
+  outcome?: { species: string | null; hit: boolean; captured: boolean; fish?: string };
 }
 
 /**
@@ -42,6 +43,10 @@ export class Wallet {
   private openBets = 0;
   private openWins = 0;
   private readonly posting = new Set<Ticket>();
+  /** Tells this page's fish from those of other pages, on the server. */
+  private readonly page = newKey();
+  private readonly fishIds = new Map<FishState, { serial: number; id: string }>();
+  private fishCount = 0;
   private syncing?: Promise<void>;
   /** When daily coins are due, on this device's clock. */
   private dailyAt = 0;
@@ -161,13 +166,23 @@ export class Wallet {
     return ticket;
   }
 
-  /** Call the moment a shot hits a fish or is lost (`species` null). Shows and returns the win, and tells the server. */
-  resolve(ticket: Ticket, species: Species | null, captured: boolean): number {
-    ticket.outcome = { species: species?.id ?? null, hit: species !== null, captured };
-    ticket.win = species && captured ? ticket.bet * species.multiplier : 0;
+  /** Call the moment a shot hits a fish or is lost (`fish` null). Shows `win` and tells the server, which works it out itself. */
+  resolve(ticket: Ticket, fish: FishState | null, captured = false, win = 0): number {
+    ticket.outcome = fish ? { species: fish.species.id, hit: true, captured, fish: this.idOf(fish) } : { species: null, hit: false, captured: false };
+    ticket.win = win;
     this.openWins += ticket.win;
     void this.post(ticket);
     return ticket.win;
+  }
+
+  /** One name per fish and life, so that the server can add up what was spent on it. */
+  private idOf(fish: FishState): string {
+    let known = this.fishIds.get(fish);
+    if (known?.serial !== fish.serial) {
+      known = { serial: fish.serial, id: `${this.page}.${++this.fishCount}` };
+      this.fishIds.set(fish, known);
+    }
+    return known!.id;
   }
 
   /** Resolves when no shot is in the air or unanswered. */
@@ -178,6 +193,9 @@ export class Wallet {
   private async post(ticket: Ticket): Promise<void> {
     this.posting.add(ticket);
     while (this.syncing) await this.syncing;
+    // The server pays a capture by the hits it knows of, so those go first.
+    const { captured, fish } = ticket.outcome!;
+    if (captured) while ([...this.posting].some((t) => t !== ticket && t.outcome!.fish === fish)) await sleep(20);
     const answer = await this.send<Balance & { win: number }>('shot', body(ticket), ticket.key);
     this.posting.delete(ticket);
     this.openBets -= ticket.bet;
