@@ -48,6 +48,14 @@ Every extra bot takes more fish the player has already shot at, so each number o
 
 `?room=` labels the table. Nothing is networked yet.
 
+### Sound
+
+Everything is made in the browser by code; there are no audio files. `AUDIO.md` records where it comes from. Nothing is created before the first shot, because phones block sound until the player touches the screen.
+
+- `src/sound.ts`: each of the player's own catches is a pop and one to four coin clinks. Catches within 2 seconds of each other are a streak, and each one plays the next note up. Bots make no sound.
+- `src/music.ts`: a quiet 48 second loop, rendered once in the background.
+- The two buttons at the top switch effects and music. The choice stays in the browser.
+
 ### Live hit rate
 
 The game logs its real hit rate per bet step to the console every 60 seconds, and warns when a step with at least 500 finished shots is more than 2 points away from `src/calibration.json`. Open the game with `?debug` or `#debug` to see it on screen. Styles that miss more often, such as auto-fire without lock at bet 20, can set off the warning too.

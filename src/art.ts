@@ -298,6 +298,15 @@ const fire = () => svg(160, 160, `
 const toggle = (fill: string, stroke: string, width = 90) =>
   svg(width, 64, `<rect x="3" y="3" width="${width - 6}" height="58" rx="18" fill="${fill}" stroke="${stroke}" stroke-width="3"/>`);
 
+/** A loudspeaker or a note, struck through when off. */
+const audio = (what: 'effects' | 'music', on: boolean) => svg(80, 52, `
+  <rect x="2" y="2" width="76" height="48" rx="16" fill="#03142b" fill-opacity=".6" stroke="#7fd0f2" stroke-opacity=".45" stroke-width="2"/>
+  <g transform="translate(40 26)" fill="${on ? '#ffd45e' : '#8fa9ba'}" stroke="${on ? '#ffd45e' : '#8fa9ba'}" stroke-width="3.5">
+    ${what === 'effects'
+    ? '<path d="M-17 -5 H-10 L-2 -12 V12 L-10 5 H-17 Z"/><path d="M5 -6 Q9 0 5 6 M11 -11 Q19 0 11 11" fill="none"/>'
+    : '<path d="M-6 9 V-11 L11 -14 V6" fill="none"/><circle cx="-10" cy="10" r="4"/><circle cx="7" cy="7" r="4"/>'}
+  </g>${on ? '' : '<path d="M22 42 L58 10" stroke="#03142b" stroke-width="9"/><path d="M22 42 L58 10" stroke="#ff7a6a" stroke-width="4.5"/>'}`);
+
 const crosshair = () =>
   svg(72, 72, `<g stroke="#fff" stroke-width="4" fill="none"><circle cx="36" cy="36" r="22"/><path d="M36 4 V20 M36 52 V68 M4 36 H20 M52 36 H68"/></g><circle cx="36" cy="36" r="3" fill="#fff"/>`);
 
@@ -319,6 +328,10 @@ export const STATIC_ART: [name: string, w: number, h: number, svg: string][] = [
   ['toggleOff', 90, 64, toggle('#143a5c', '#4d86a8')],
   ['toggleOn', 90, 64, toggle('#1d9a5a', '#b8ffd6')],
   ['claim', 250, 64, toggle('#ffd45e', '#fff3cf', 250)],
+  ...(['effects', 'music'] as const).flatMap((what): [string, number, number, string][] => [
+    [`${what}On`, 80, 52, audio(what, true)],
+    [`${what}Off`, 80, 52, audio(what, false)],
+  ]),
   ['crosshair', 72, 72, crosshair()],
   ['glow', 128, 128, radial(128, [0, 1], [0.25, 0.6], [1, 0])],
   ['ring', 160, 160, radial(160, [0, 0], [0.7, 0], [0.88, 0.95], [1, 0])],

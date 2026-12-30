@@ -3,6 +3,7 @@ import { HEIGHT, WIDTH } from './config';
 import { Gunner } from './core';
 import { HitRateMonitor } from './hitrate';
 import { signOut } from './login';
+import { Sound } from './sound';
 import { ATLAS } from './textures';
 import { Wallet } from './wallet';
 
@@ -35,6 +36,7 @@ export class Hud {
   private readonly offline: Phaser.GameObjects.Text;
   private readonly claim: Phaser.GameObjects.Image;
   private readonly claimLabel: Phaser.GameObjects.Text;
+  private readonly speakers: Record<'effects' | 'music', Phaser.GameObjects.Image>;
   private debug?: Phaser.GameObjects.Text;
   private pulse = 0;
   private flash = 0;
@@ -44,6 +46,7 @@ export class Hud {
     private readonly scene: Phaser.Scene,
     private readonly wallet: Wallet,
     private readonly gunner: Gunner,
+    private readonly sound: Sound,
     actions: HudActions,
     private readonly hitRate?: HitRateMonitor,
   ) {
@@ -65,7 +68,12 @@ export class Hud {
       .lineStyle(2, 0x7fd0f2, 0.45).strokeRoundedRect(WIDTH - 270, 96, 250, 52, 16);
     this.label(WIDTH - 145, 122, 'Leaderboard', 24, '#ffd45e');
     scene.add.zone(WIDTH - 145, 122, 250, 52).setDepth(63).setInteractive({ useHandCursor: true }).on('pointerdown', actions.leaders);
-    this.offline = this.label(WIDTH / 2, 130, 'Reconnecting…', 28, '#ffd45e').setVisible(false);
+    this.offline = this.label(WIDTH / 2, 180, 'Reconnecting…', 28, '#ffd45e').setVisible(false);
+
+    this.speakers = {
+      effects: this.button(WIDTH / 2 - 42, 122, 'effectsOn', () => sound.toggle('effects')),
+      music: this.button(WIDTH / 2 + 42, 122, 'musicOn', () => sound.toggle('music')),
+    };
 
     // Below the balance. Hidden buttons take no taps, so the water behind stays playable.
     this.claim = this.button(145, 122, 'claim', () => { if (wallet.canClaim) void wallet.claimDaily(); }).setVisible(false);
@@ -124,6 +132,7 @@ export class Hud {
     this.auto.setFrame(this.gunner.auto ? 'toggleOn' : 'toggleOff');
     this.lock.setFrame(this.gunner.lock ? 'toggleOn' : 'toggleOff');
     this.fire.setAlpha(wallet.canFire ? 1 : DIM);
+    for (const what of ['effects', 'music'] as const) this.speakers[what].setFrame(what + (this.sound.isOn(what) ? 'On' : 'Off'));
     this.offline.setVisible(!wallet.online);
     this.claim.setVisible(wallet.canClaim);
     this.claimLabel.setVisible(wallet.canClaim);

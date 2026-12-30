@@ -13,6 +13,7 @@ import { Projectile } from './projectile';
 import { BOT_CANNON_SCALE, BotDirector } from './seats/bots';
 import { Feed, SeatPanel } from './seats/panel';
 import { css, mounts, PLAYER_COLOUR, Seat, SEATS } from './seats/seat';
+import { Sound } from './sound';
 import { ATLAS, buildAtlas, buildBackgroundTextures } from './textures';
 import { Ticket, Wallet } from './wallet';
 
@@ -37,6 +38,7 @@ export class GameScene extends Phaser.Scene {
   cannon!: Cannon;
   fish!: Fish[];
   projectiles!: Projectile[];
+  private readonly audio = new Sound();
   private readonly hitRate = new HitRateMonitor();
   private hud!: Hud;
   private background!: Background;
@@ -89,7 +91,7 @@ export class GameScene extends Phaser.Scene {
     this.cannon = new Cannon(this);
     this.crosshair = this.add.image(0, 0, ATLAS, 'crosshair').setDepth(36);
     this.hitsLeft = this.add.existing(new HitsLeft(this));
-    this.hud = new Hud(this, this.wallet, this.gunner, {
+    this.hud = new Hud(this, this.wallet, this.gunner, this.audio, {
       trigger: (pointer) => this.pullTrigger(pointer),
       betChanged: () => {
         this.gunner.step = this.wallet.step;
@@ -178,6 +180,7 @@ export class GameScene extends Phaser.Scene {
     if (!shot) return;
 
     this.lastShotAt = now;
+    this.audio.wake();
     gunner.fired();
     this.tickets.set(shot, this.wallet.fire());
     this.projectiles[world.shots.indexOf(shot)].appear();
@@ -201,6 +204,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     this.effects.capture(sprite, win, css(seat.colour), mine);
+    if (mine) this.audio.capture(fish.species.multiplier);
     this.feed.add(`${seat.name} caught a ${fish.species.id} +${win.toLocaleString('en-US')}`, seat.colour);
   }
 
