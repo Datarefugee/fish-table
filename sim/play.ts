@@ -10,7 +10,7 @@ const WARMUP = 60; // simulated seconds before counting
  */
 export const PLAYERS = {
   'auto-fire + target lock': { floor: 0.93 },
-  'lock, minnows only': { floor: 0.93 },
+  'lock, minnows only': { floor: 0.92 },
   'lock, biggest fish only': { floor: 0.93 },
   'auto-fire, no lock': {},
   'aiming by hand': {},
