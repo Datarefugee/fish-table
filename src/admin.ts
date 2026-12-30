@@ -1,4 +1,4 @@
-import { api, ApiError, Balance } from './api';
+import { api, ApiError, Balance, newKey } from './api';
 import { signIn, signOut } from './login';
 
 interface Session {
@@ -58,6 +58,8 @@ function setUpAdjust(): void {
   const alert = form.querySelector<HTMLElement>('[role=alert]')!;
   const holds = (name: string, { balance }: Balance) => `${name} has ${balance.toLocaleString()} coins`;
   let lookups = 0;
+  /** The request still without an answer. Sending the same again reuses its key, so it cannot count twice. */
+  let unanswered = { asked: '', key: '' };
 
   const look = async () => {
     const name = username.value.trim();
@@ -81,21 +83,25 @@ function setUpAdjust(): void {
     const buttons = form.querySelectorAll('button');
     buttons.forEach((b) => { b.disabled = true; });
     lookups++;
+    const body = { username: name, delta, note: note.value };
+    const asked = JSON.stringify(body);
+    if (unanswered.asked !== asked) unanswered = { asked, key: newKey() };
     alert.textContent = '';
     try {
-      const after = await api<Balance & { username: string }>('admin/adjust', { username: name, delta, note: note.value });
+      const after = await api<Balance & { username: string }>('admin/adjust', body, { key: unanswered.key });
+      unanswered = { asked: '', key: '' };
       status.textContent = `${debit ? 'Took' : 'Added'} ${Math.abs(delta).toLocaleString()}. ${holds(after.username, after)}`;
       amount.value = note.value = '';
     } catch (err) {
+      if (err instanceof ApiError && err.status < 500) unanswered = { asked: '', key: '' };
       if (err instanceof ApiError && err.code === 'insufficient_balance') {
         status.textContent = holds(name, err.body as Balance);
         alert.textContent = 'That is more than the player has. Nothing was taken.';
-      } else if (err instanceof ApiError) {
+      } else if (err instanceof ApiError && err.status < 500) {
         alert.textContent = MESSAGES[err.code] ?? 'Something went wrong. Nothing was changed.';
       } else {
-        // The answer was lost, so it may have gone through: a blind retry could pay twice.
         status.textContent = '';
-        alert.textContent = 'No answer from the server. It may have gone through: reload and check the balance before trying again.';
+        alert.textContent = 'No answer from the server, so it may have gone through. Press the same button again to be sure: it will not count twice.';
       }
     } finally {
       buttons.forEach((b) => { b.disabled = false; });

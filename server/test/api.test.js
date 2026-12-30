@@ -288,11 +288,13 @@ test('session report: hit rate, return and 3 sigma flags', async () => {
     `INSERT INTO shots (player_id, session_id, bet, species, hit, captured, win)
      SELECT $1, $2, $3, $4, $5, $6, $7 FROM generate_series(1, $8)`,
     [p.id, session, bet, species, species !== null, captured, captured ? bet * MULTIPLIERS[species] : 0, n])));
-  const [honest, high, low, few] = [-1, -2, -3, -4].map((i) => i * 1000 - p.id);
+  const [honest, high, low, few, fifty, misses] = [-1, -2, -3, -4, -5, -6].map((i) => i * 1000 - p.id);
   await add(honest, [980, 10, 'minnow', false], [10, 10, null, false], [10, 10, 'shark', true], [146, 10, 'minnow', true]);
   await add(high, [500, 20, 'shark', false], [500, 20, 'shark', true]);
   await add(low, [5000, 1, 'minnow', false]);
-  await add(few, [5, 1, 'dragon', true]);
+  await add(few, [49, 1, 'dragon', true]);
+  await add(fifty, [50, 1, 'dragon', true]);
+  await add(misses, [60, 1, null, false]);
   const by = Object.fromEntries((await sessionReport(pool, p.username)).map((r) => [r.session, r]));
 
   const h = by[honest];
@@ -300,7 +302,8 @@ test('session report: hit rate, return and 3 sigma flags', async () => {
   assert.ok(Math.abs(h.hitRate - 1136 / 1146) < 1e-9);
   assert.ok(Math.abs(h.measuredReturn - (10 * 50 + 146 * 3) / 1146) < 1e-9);
   assert.ok(Math.abs(h.difference - (h.measuredReturn - 0.95)) < 1e-9);
-  assert.deepEqual([honest, high, low, few].map((k) => [by[k].flag, by[k].fewShots]), [[null, false], ['high', false], ['low', false], ['high', true]]);
+  assert.deepEqual([honest, high, low, few, fifty, misses].map((k) => [by[k].flag, by[k].fewShots]),
+    [[null, false], ['high', false], ['low', false], [null, true], ['high', true], [null, true]]);
 });
 
 test('only admins can read the report', async () => {
@@ -441,7 +444,7 @@ test('backup: once a day, nothing stored on failure, and it restores', async () 
 
 test('admin credit and debit', async () => {
   const [admin, p] = [await newPlayer(), await newPlayer(100)];
-  const adjust = (body, token = admin.token) => post('/api/admin/adjust', body, { token });
+  const adjust = (body, token = admin.token, key = randomUUID()) => post('/api/admin/adjust', body, { token, key });
   const look = (name, token = admin.token) => call('GET', `/api/admin/player?username=${encodeURIComponent(name)}`, undefined, { token });
   const good = { username: p.username, delta: 50, note: 'prize' };
   assert.deepEqual([(await adjust(good)).status, (await look(p.username)).status], [403, 403]);
@@ -460,7 +463,7 @@ test('admin credit and debit', async () => {
 
   const before = await count('ledger', p.id);
   const over = await adjust({ ...good, delta: -121 });
-  assert.deepEqual([over.status, over.body.error, over.body.balance], [409, 'insufficient_balance', 120]);
+  assert.deepEqual([over.status, over.body.error, over.body.balance], [402, 'insufficient_balance', 120]);
   for (const delta of [0, 1.5, '5', null, undefined, [5], 1e9 + 1, -1e300]) assert.equal((await adjust({ ...good, delta })).body.error, 'invalid_delta');
   for (const note of [undefined, null, '', '   ', 5, 'x'.repeat(201)]) assert.equal((await adjust({ ...good, note })).body.error, 'invalid_note');
   for (const username of ['nobody_here', '', undefined, 5, [p.username]]) assert.equal((await adjust({ ...good, username })).status, 404);
@@ -475,4 +478,34 @@ test('admin credit and debit', async () => {
   assert.equal(all.filter((r) => r.status === 200).length, 6);
   assert.equal(all.filter((r) => r.status === 500).length, 0);
   assert.equal(await balance(p), 0);
+});
+
+test('an adjustment counts once per Idempotency-Key', async () => {
+  const [admin, other, p] = [await newPlayer(), await newPlayer(), await newPlayer(100)];
+  await pool.query('UPDATE players SET is_admin = true WHERE id = ANY($1)', [[admin.id, other.id]]);
+  const adjust = (key, change = {}, token = admin.token) =>
+    post('/api/admin/adjust', { username: p.username, delta: 50, note: 'prize', ...change }, { token, key });
+  const rows = await count('ledger', p.id);
+
+  for (const key of [undefined, 'x'.repeat(201)]) assert.equal((await adjust(key)).body.error, 'invalid_idempotency_key');
+  const all = await Promise.all(Array.from({ length: 10 }, () => adjust('same')));
+  for (const r of all) assert.deepEqual(r, all[0]);
+  assert.deepEqual([all[0].status, all[0].body.balance], [200, 150]);
+  assert.deepEqual(await adjust('same'), all[0]); // later too
+  assert.deepEqual([await count('ledger', p.id), await balance(p)], [rows + 1, 150]);
+  for (const change of [{ delta: 51 }, { note: 'other' }, { username: other.username }]) assert.equal((await adjust('same', change)).status, 422);
+
+  // A refused debit stays refused for its key, even once there are enough coins.
+  assert.equal((await adjust('big', { delta: -160 })).status, 402);
+  assert.equal((await adjust('more')).body.balance, 200);
+  assert.equal((await adjust('big', { delta: -160 })).status, 402);
+  assert.equal(await balance(p), 200);
+
+  assert.equal((await adjust('same', {}, other.token)).body.balance, 250); // keys are per admin
+  assert.equal((await shoot(admin, 1, 'same')).status, 200); // and apart from the admin's own shots
+
+  // Two admins adjusting each other at once must not deadlock.
+  const cross = await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2
+    ? adjust(`c${i}`, { username: other.username }) : adjust(`c${i}`, { username: admin.username }, other.token))));
+  assert.ok(cross.every((r) => r.status === 200));
 });

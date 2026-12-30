@@ -5,6 +5,8 @@ import { applySchema, createPool } from './db.js';
 import { BET_STEPS, CALIBRATION, MULTIPLIERS, RTP } from './rules.js';
 
 const MAX_SIGMA = 3;
+/** Shorter sessions are never flagged. */
+const MIN_SHOTS = 50;
 /** Below this, one lucky dragon can pass MAX_SIGMA, so a flag means little. */
 const FEW_SHOTS = 500;
 
@@ -34,7 +36,7 @@ export async function sessionReport(pool, username = null) {
       hitRate: r.hits / r.shots,
       expectedHitRate: n.reduce((v, k, i) => v + k * CALIBRATION[i].hitRate, 0) / r.shots,
       measuredReturn, difference, sigmas,
-      flag: Math.abs(sigmas) <= MAX_SIGMA ? null : sigmas > 0 ? 'high' : 'low',
+      flag: r.shots < MIN_SHOTS || Math.abs(sigmas) <= MAX_SIGMA ? null : sigmas > 0 ? 'high' : 'low',
       fewShots: r.shots < FEW_SHOTS,
     };
   });

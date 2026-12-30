@@ -133,8 +133,8 @@ export function createApp(pool, limits = LIMITS) {
     if (!known || typeof hit !== 'boolean' || typeof captured !== 'boolean' || hit !== (species !== null) || (captured && !hit)) {
       return res.status(400).json({ error: 'invalid_outcome' });
     }
-    const key = req.get('Idempotency-Key');
-    if (!key || key.length > MAX_KEY_LENGTH) return res.status(400).json({ error: 'invalid_idempotency_key' });
+    const key = idempotencyKey(req, res);
+    if (!key) return;
 
     const { status, response } = await transaction(pool, (db) => shoot(db, req.player, key, { bet, species, hit, captured }));
     res.status(status).json(response);
@@ -159,16 +159,10 @@ export function createApp(pool, limits = LIMITS) {
     if (!Number.isInteger(delta) || delta === 0 || Math.abs(delta) > MAX_ADJUST) return res.status(400).json({ error: 'invalid_delta' });
     const reason = typeof note === 'string' ? note.trim() : '';
     if (!reason || reason.length > MAX_NOTE_LENGTH) return res.status(400).json({ error: 'invalid_note' });
+    const key = idempotencyKey(req, res);
+    if (!key) return;
 
-    const { status, response } = await transaction(pool, async (db) => {
-      const player = await findPlayer(db, username);
-      if (!player) return { status: 404, response: { error: 'no_such_player' } };
-      await lockPlayer(db, player.id);
-      const now = await getBalance(db, player.id);
-      if (now.balance + delta < 0) return { status: 409, response: { error: 'insufficient_balance', ...now } };
-      const after = await addToLedger(db, player.id, delta, 'adjust', reason, req.player.id);
-      return { status: 200, response: { username: player.username, ...after } };
-    });
+    const { status, response } = await transaction(pool, (db) => adjust(db, req.player, key, { username, delta, note: reason }));
     res.status(status).json(response);
   });
 
@@ -194,8 +188,50 @@ async function findPlayer(db, username) {
   return rows[0];
 }
 
-/** One request at a time per player, so the checks that follow cannot race. */
-const lockPlayer = (db, playerId) => db.query('SELECT 1 FROM players WHERE id = $1 FOR UPDATE', [playerId]);
+function idempotencyKey(req, res) {
+  const key = req.get('Idempotency-Key');
+  if (key && key.length <= MAX_KEY_LENGTH) return key;
+  res.status(400).json({ error: 'invalid_idempotency_key' });
+}
+
+/** One request at a time per player, so the checks that follow cannot race. Always in id order, so two locks cannot deadlock. */
+const lockPlayers = (db, ...ids) => db.query('SELECT 1 FROM players WHERE id = ANY($1) ORDER BY id FOR UPDATE', [ids]);
+
+/** The answer already given to this key, if any. `amount` and `outcome` are what was asked. */
+async function priorAnswer(db, playerId, key, amount, outcome) {
+  const { rows: [prior] } = await db.query(
+    'SELECT bet, outcome, status, response FROM shot_requests WHERE player_id = $1 AND key = $2',
+    [playerId, key],
+  );
+  if (!prior) return undefined;
+  return prior.bet === amount && prior.outcome === outcome ? prior : { status: 422, response: { error: 'idempotency_key_reused' } };
+}
+
+const rememberAnswer = (db, playerId, key, amount, outcome, { status, response }) => db.query(
+  'INSERT INTO shot_requests (player_id, key, bet, outcome, status, response) VALUES ($1, $2, $3, $4, $5, $6)',
+  [playerId, key, amount, outcome, status, JSON.stringify(response)],
+);
+
+/**
+ * Credits or debits a player, once per key. Keys are kept with the admin's shot
+ * requests, under a prefix so that the two cannot meet. As with shots, a refusal
+ * is remembered, so a retry can never turn into a late debit.
+ */
+async function adjust(db, admin, key, { username, delta, note }) {
+  const player = await findPlayer(db, username);
+  if (!player) return { status: 404, response: { error: 'no_such_player' } };
+  await lockPlayers(db, admin.id, player.id);
+  const asked = [admin.id, `adjust:${key}`, delta, `${player.id}:${note}`];
+  const prior = await priorAnswer(db, ...asked);
+  if (prior) return prior;
+
+  const now = await getBalance(db, player.id);
+  const answer = now.balance + delta < 0
+    ? { status: 402, response: { error: 'insufficient_balance', ...now } }
+    : { status: 200, response: { username: player.username, ...(await addToLedger(db, player.id, delta, 'adjust', note, admin.id)) } };
+  await rememberAnswer(db, ...asked, answer);
+  return answer;
+}
 
 /**
  * Debits the bet, credits any win and stores the shot, all in one transaction.
@@ -205,15 +241,10 @@ const lockPlayer = (db, playerId) => db.query('SELECT 1 FROM players WHERE id = 
  * it is true. report.js shows sessions whose claims look unlikely.
  */
 async function shoot(db, player, key, { bet, species, hit, captured }) {
-  await lockPlayer(db, player.id);
+  await lockPlayers(db, player.id);
   const outcome = `${species ?? 'miss'}:${captured}`;
-  const { rows: [prior] } = await db.query(
-    'SELECT bet, outcome, status, response FROM shot_requests WHERE player_id = $1 AND key = $2',
-    [player.id, key],
-  );
-  if (prior) {
-    return prior.bet === bet && prior.outcome === outcome ? prior : { status: 422, response: { error: 'idempotency_key_reused' } };
-  }
+  const prior = await priorAnswer(db, player.id, key, bet, outcome);
+  if (prior) return prior;
 
   let status, response;
   const now = await getBalance(db, player.id);
@@ -232,9 +263,6 @@ async function shoot(db, player, key, { bet, species, hit, captured }) {
     status = 200;
     response = { shot_id: shot.id, win, ...after };
   }
-  await db.query(
-    'INSERT INTO shot_requests (player_id, key, bet, outcome, status, response) VALUES ($1, $2, $3, $4, $5, $6)',
-    [player.id, key, bet, outcome, status, JSON.stringify(response)],
-  );
+  await rememberAnswer(db, player.id, key, bet, outcome, { status, response });
   return { status, response };
 }
