@@ -83,6 +83,7 @@ The game logs its real hit rate per bet step to the console every 60 seconds, an
 - **Points** are the fish's multiplier, whatever the shot cost. A day's score is the most points in 50 stored shots in a row. A week's score adds up a player's best 5 days. Days are UTC and weeks start on Monday. There are no prizes.
 - **Bots** are marked BOT. At most 4 are on a board, never in the first three places, which show as open until real players take them. Their scores depend on the date alone, from 30 to 80 a day, and each plays 3 days a week. Half of ordinary players beat 80 within about 200 shots. With 10 real players on a board its bots are gone.
 - **Days that are too lucky** are kept off, and the player is told so. The server has only the browser's word for a catch, so a day more than 5 sigma above the expected return does not count. Days under 60 shots are judged as if they had 60, so that two big catches early on are no problem. Of 19,000 simulated honest days one was held back, and only until more shots came in. The 3 sigma flag of the admin report would also hide honest players on a lucky day. A cheat who stays below the limit is still not caught.
+- **Admins and test players** (names starting with `claude_test`) are on no board, which also keeps the names of admin accounts private.
 - The boards are refreshed at most every 5 seconds. Finished days are kept in memory, so only today's shots are read each time.
 
 ### Admin report

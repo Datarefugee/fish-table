@@ -9,6 +9,8 @@ interface Board {
   held: boolean;
 }
 type Period = 'daily' | 'weekly';
+/** `off`: this account is never on the boards. */
+type Boards = Record<Period, Board> & { off: boolean };
 
 const REFRESH = 5000; // ms, as often as the server works them out
 const HOW: Record<Period, string> = {
@@ -20,7 +22,7 @@ const dialog = document.querySelector<HTMLDialogElement>('#board')!;
 const find = <T extends HTMLElement>(selector: string) => dialog.querySelector<T>(selector)!;
 const [mine, list, how] = [find('.mine'), find('ol'), find('.how')];
 let period: Period = 'daily';
-let boards: Record<Period, Board> | null = null;
+let boards: Boards | null = null;
 let timer = 0;
 
 dialog.addEventListener('click', (e) => {
@@ -45,7 +47,7 @@ export function showLeaderboard(): void {
 
 async function load(): Promise<void> {
   try {
-    boards = await api<Record<Period, Board>>('leaderboard');
+    boards = await api<Boards>('leaderboard');
     draw();
   } catch {
     if (!boards) draw('Could not load the leaderboard. Trying again…');
@@ -55,7 +57,7 @@ async function load(): Promise<void> {
 function draw(message = ''): void {
   for (const b of dialog.querySelectorAll<HTMLButtonElement>('nav button')) b.setAttribute('aria-pressed', String(b.value === period));
   const board = boards?.[period];
-  mine.textContent = board ? standing(board) : message;
+  mine.textContent = boards?.off ? 'Admin and test accounts are not on the leaderboard.' : board ? standing(board) : message;
   list.replaceChildren(...(board?.rows ?? []).map(line));
   how.textContent = board ? `${HOW[period]} Resets in ${left(board.ends_in_ms)}.` : '';
 }

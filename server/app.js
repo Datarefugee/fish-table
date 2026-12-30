@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { addToLedger, createSession, getBalance, hashToken, RETENTION, transaction } from './db.js';
-import { boardsFor, leaderboards } from './leaderboard.js';
+import { boardsFor, leaderboards, offBoards } from './leaderboard.js';
 import { checkPassword, hashPassword } from './password.js';
 import { ipKey, rateLimit } from './rate-limit.js';
 import { sessionReport } from './report.js';
@@ -140,7 +140,7 @@ export function createApp(pool, limits = LIMITS) {
       boards = leaderboards(pool, Date.now(), finishedDays);
       boards.catch(() => { boardsUntil = 0; });
     }
-    res.json(boardsFor(await boards, req.player.id));
+    res.json({ ...boardsFor(await boards, req.player.id), off: offBoards(req.player) });
   });
 
   app.post('/api/daily', async (req, res) => {

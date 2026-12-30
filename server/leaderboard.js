@@ -27,6 +27,12 @@ const TOO_LUCKY = 5;
 /** Shorter days are judged as if they had this many shots. Otherwise two good catches early on would look like too much. */
 const FEW_SHOTS = 60;
 
+/** Names starting like this are used to check the live site. */
+const TEST_PLAYERS = 'claude_test';
+
+/** Admins and test players are on no board, so the names of admin accounts stay private. */
+export const offBoards = (player) => player.is_admin || player.username.toLowerCase().startsWith(TEST_PLAYERS);
+
 const DAY = 24 * 60 * 60 * 1000;
 const SETTLE = 60 * 1000;
 const dateOf = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -65,12 +71,12 @@ async function playersOn(db, day, now) {
        SELECT *, sum(points) OVER (PARTITION BY player_id ORDER BY id ROWS ${RUN - 1} PRECEDING) AS run FROM points
      )
      SELECT r.player_id AS id, p.username AS name, max(run)::int AS score,
-            sum(points)::int AS points, count(*)::int AS shots, ${perStep}
+            sum(points)::int AS points, count(*)::int AS shots, p.is_admin, ${perStep}
      FROM runs r JOIN players p ON p.id = r.player_id
-     GROUP BY r.player_id, p.username HAVING max(run) > 0`,
+     GROUP BY r.player_id, p.username, p.is_admin HAVING max(run) > 0`,
     [new Date(day), new Date(Math.min(now + 1, day + DAY)), JSON.stringify(MULTIPLIERS)],
   );
-  return rows.map(({ id, name, score, points, shots, ...n }) => {
+  return rows.filter((r) => !offBoards({ username: r.name, is_admin: r.is_admin })).map(({ id, name, score, points, shots, ...n }) => {
     // Points are the multiplier whatever the bet, so every shot weighs the same.
     const variance = VARIANCE.reduce((sum, v, i) => sum + v * Number(n[`n${i}`]), 0) / shots;
     const held = points - RTP * shots > TOO_LUCKY * Math.sqrt(variance * Math.max(shots, FEW_SHOTS));

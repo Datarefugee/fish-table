@@ -704,6 +704,20 @@ test('leaderboard over the API: counts stored shots, ignores claims, shows no id
   for (const { rows } of [body.daily, body.weekly]) assert.ok(rows.length <= 10 && rows.every((r) => !('id' in r)));
 });
 
+test('leaderboard: admins and test players are on no board', async () => {
+  const now = emptyWeek();
+  const [player, admin] = [await newPlayer(), await newPlayer()];
+  const username = `Claude_Test${randomUUID().slice(0, 8)}`;
+  const tester = { username, token: (await post('/api/signup', { username, password: PASSWORD })).body.token };
+  tester.id = (await pool.query('SELECT id FROM players WHERE username = $1', [username])).rows[0].id;
+  await pool.query('UPDATE players SET is_admin = true WHERE id = $1', [admin.id]);
+  for (const p of [player, admin, tester]) await store(p, now, ['turtle']);
+  const boards = await leaderboards(pool, now);
+  for (const { rows } of [boards.daily, boards.weekly]) assert.deepEqual(rows.filter((r) => r.id).map((r) => r.name), [player.username]);
+  const off = async (p) => (await call('GET', '/api/leaderboard', undefined, { token: p.token })).body.off;
+  assert.deepEqual([await off(player), await off(admin), await off(tester)], [false, true, true]);
+});
+
 test('the ledger knows only the kinds of a coins-only game', async () => {
   const { rows: [{ def }] } = await pool.query("SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid = 'ledger'::regclass AND conname = 'ledger_kind_check'");
   assert.deepEqual(def.match(/'\w+'/g).sort(), ["'adjust'", "'daily'", "'shot'", "'win'"]);
