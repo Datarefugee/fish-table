@@ -6,6 +6,11 @@ import { joinRoom } from './seats/room';
 import { BootScene, GameScene } from './scene';
 import { Wallet } from './wallet';
 
+// Phaser also listens for presses outside the canvas, and would press the game's buttons under an open dialog.
+for (const dialog of document.querySelectorAll('dialog')) {
+  for (const press of ['mousedown', 'touchstart']) dialog.addEventListener(press, (e) => e.stopPropagation(), { passive: true });
+}
+
 const wallet = new Wallet(await signIn(), () => {
   // The session expired or was ended elsewhere.
   setToken('');
