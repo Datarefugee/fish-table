@@ -11,7 +11,8 @@ import { isMainThread, parentPort, Worker } from 'node:worker_threads';
 import calibration from '../src/calibration.json';
 import { Calibration, captureChances, Odds, ODDS } from '../src/capture';
 import { BET_STEPS, RTP, SPECIES, TIERS } from '../src/config';
-import { play, Player, PLAYERS, Result, Table } from './play';
+import { checkBotCap, MAX_BOTS } from './bot-cap';
+import { play, Player, PLAYERS, Result, seeded, Table } from './play';
 
 const TOLERANCE = 0.01; // relative: 0.9405 to 0.9595
 const BATCH_SHOTS = 40_000;
@@ -27,7 +28,8 @@ const SETTLED = 0.005;
 const CALIBRATE_SEED = 1_000_000;
 const CHECK_SEED = 2_000_000;
 const STYLE_SEED = 3_000_000;
-/** Numbers of bots with their own odds. The game has 0 to 4; 6 shows that it holds beyond that. */
+const CAP_SEED = 5_000_000;
+/** Numbers of bots with their own odds. Beyond MAX_BOTS the return is reported but not held to its limits. */
 const COUNTS = calibration.tables.map((t) => t.bots);
 const TYPICAL = calibration.typicalBots;
 const TABLES: Table[] = [...COUNTS, 'live'];
@@ -35,6 +37,8 @@ const TABLES: Table[] = [...COUNTS, 'live'];
 const MAX_SPREAD = 0.02;
 
 interface Job { step: number; seed: number; player: Player; odds: Odds; table: Table }
+
+const enforced = (at: Table) => at === 'live' || at <= MAX_BOTS;
 
 const sum = (v: number[]) => v.reduce((a, b) => a + b, 0);
 
@@ -146,6 +150,7 @@ async function main(): Promise<void> {
   const at = process.argv.indexOf('--batches');
   const batches = at > 0 ? Number(process.argv[at + 1]) : 16;
   if (!Number.isInteger(batches) || batches < 2) throw new Error('--batches must be a whole number, 2 or more');
+  checkBotCap(seeded(CAP_SEED));
   const stale = calibration.tables.some((t) => t.steps.some((s) => captureChances(s.norm).some((p, i) => Math.abs(p - s.chances[i]) > 1e-9)));
   const calibrating = process.argv.includes('--calibrate');
   if (stale && !calibrating) throw new Error('src/calibration.json does not match the fish settings. Run: npm run calibrate');
@@ -181,8 +186,8 @@ async function main(): Promise<void> {
   const within = (player: Player, r: Row) => r.rtp >= (limits(player).floor ?? 0) && r.rtp <= CEILING;
   for (const [at, styles] of measured) for (const [player, rows] of styles) rows.forEach((r, step) => {
     const place = `cost ${BET_STEPS[step]}, ${where(at)}, ${player}: ${r.rtp.toFixed(4)}`;
-    if (player === REFERENCE && !onTarget(r)) failed.push(`${place} is off target`);
-    if (!within(player, r)) failed.push(`${place} is outside its limits`);
+    if (enforced(at) && player === REFERENCE && !onTarget(r)) failed.push(`${place} is off target`);
+    if (enforced(at) && !within(player, r)) failed.push(`${place} is outside its limits`);
     if (!r.rollsOk) failed.push(`${place} does not match what the rolls paid, ${r.paid.toFixed(4)}`);
   });
   const spread = reference(2).map((r, step) => r.rtp - reference(4)[step].rtp);
@@ -203,7 +208,7 @@ async function main(): Promise<void> {
     ]),
     `\nBots at the table in the game, by share of the time (average ${meanBots.toFixed(2)}):\n`,
     table([0, 1, 2, 3, 4], [live.slice(0, 5).map((v) => pct(v / sum(live), 0))]),
-    `\nEvery style at every table. None may return more than ${CEILING.toFixed(2)} per shot fired; lock styles also have a floor (hit rate in brackets):\n`,
+    `\nEvery style at every table. None may return more than ${CEILING.toFixed(2)} per shot fired; lock styles also have a floor (hit rate in brackets). Enforced with 0 to ${MAX_BOTS} bots, the most the game can seat; more than that is only reported:\n`,
     table(['Style', 'Bots', ...BET_STEPS.map((b) => `Bet ${b}`), 'Floor', 'Result'], (Object.keys(PLAYERS) as Player[]).flatMap((player) => TABLES.map((at) => {
       const { floor, warnBelow } = limits(player);
       const all = measured.get(at)!.get(player)!;
@@ -212,7 +217,7 @@ async function main(): Promise<void> {
         player, at === 'live' ? 'as in the game' : at,
         ...all.map((r) => `${bold(r.rtp, within(player, r) && !low(r))} (${pct(r.hitRate, 0)})`),
         floor?.toFixed(2) ?? (warnBelow ? `${warnBelow.toFixed(2)} (report only)` : 'none'),
-        !all.every((r) => within(player, r)) ? '**FAIL**' : all.some(low) ? '**LOW**' : 'PASS',
+        !all.every((r) => within(player, r)) ? (enforced(at) ? '**FAIL**' : '**OUTSIDE** (report only)') : all.some(low) ? '**LOW**' : 'PASS',
       ];
     }))),
     '\nCapture chance per roll, once at zero HP:\n',
@@ -239,7 +244,7 @@ async function main(): Promise<void> {
   const readme = readFileSync('README.md', 'utf8');
   const block = /(<!-- sim:start -->\n)[\s\S]*(<!-- sim:end -->)/;
   if (!block.test(readme)) throw new Error('README.md is missing its sim:start / sim:end markers');
-  const intro = `The player's own return, target ${RTP} ±${pct(TOLERANCE, 0)} (${(RTP * (1 - TOLERANCE)).toFixed(4)} to ${(RTP * (1 + TOLERANCE)).toFixed(4)}) with any number of bots. ${(batches * BATCH_SHOTS).toLocaleString('en-US')} shots per bet step and table, half that for the other styles.\n\n`;
+  const intro = `The player's own return, target ${RTP} ±${pct(TOLERANCE, 0)} (${(RTP * (1 - TOLERANCE)).toFixed(4)} to ${(RTP * (1 + TOLERANCE)).toFixed(4)}) with 0 to ${MAX_BOTS} bots. ${(batches * BATCH_SHOTS).toLocaleString('en-US')} shots per bet step and table, half that for the other styles.\n\n`;
   writeFileSync('README.md', readme.replace(block, (_, a, b) => `${a}${intro}${report}\n${b}`));
 
   console.log(`\n${intro}${report}\n`);

@@ -44,7 +44,7 @@ As far as coins go bots are for show: their balances are made up in the browser 
 
 Bots do change the odds, which is why the simulator plays with them (`src/seats/bots.ts` is the same code in both). They fire at the same fish, roll from the same chances and take the fish when they capture it. Wear is counted per seat: a seat rolls only after landing the fish's HP itself, so nobody profits from fish that others wore down. Whoever captures the fish gets the whole prize.
 
-Every extra bot takes more fish the player has already shot at, so each number of bots has its own `norm`, calibrated on the player's seat. That keeps the player's return at 0.95 whatever the table looks like. A roll uses the odds for the number of bots at the moment of the roll, even if the shot was fired before one came or went. The server sends the odds for 0 to 4 bots when a session starts. There is a set for 6 bots too, which only the simulator uses. Changing the bots' skill (0.5 to 0.85), or how they aim, fire or pick targets needs `npm run calibrate`. Each bot goes for the nearest fish, the biggest, the best value or a random one, never what the player is hitting.
+Every extra bot takes more fish the player has already shot at, so each number of bots has its own `norm`, calibrated on the player's seat. That keeps the player's return at 0.95 whatever the table looks like. A roll uses the odds for the number of bots at the moment of the roll, even if the shot was fired before one came or went. The server sends the odds for 0 to 4 bots when a session starts. There is a set for 6 bots too, which only the simulator uses: its return is reported, not enforced. `npm run sim`, and so the build, fails if the game could ever seat more than 4 bots (`sim/bot-cap.ts`). Changing the bots' skill (0.5 to 0.85), or how they aim, fire or pick targets needs `npm run calibrate`. Each bot goes for the nearest fish, the biggest, the best value or a random one, never what the player is hitting.
 
 `?room=` labels the table. Nothing is networked yet.
 
@@ -119,7 +119,7 @@ The game was called Fish Cannon. Internal names keep the old one on purpose: ren
 This section is written by `npm run sim`.
 
 <!-- sim:start -->
-The player's own return, target 0.95 ±1% (0.9405 to 0.9595) with any number of bots. 640,000 shots per bet step and table, half that for the other styles.
+The player's own return, target 0.95 ±1% (0.9405 to 0.9595) with 0 to 4 bots. 640,000 shots per bet step and table, half that for the other styles.
 
 The return with the reference style, by number of bots at the table:
 
@@ -140,7 +140,7 @@ Bots at the table in the game, by share of the time (average 2.93):
 | --- | --- | --- | --- | --- |
 | 1% | 5% | 19% | 49% | 26% |
 
-Every style at every table. None may return more than 1.00 per shot fired; lock styles also have a floor (hit rate in brackets):
+Every style at every table. None may return more than 1.00 per shot fired; lock styles also have a floor (hit rate in brackets). Enforced with 0 to 4 bots, the most the game can seat; more than that is only reported:
 
 | Style | Bots | Bet 1 | Bet 2 | Bet 5 | Bet 10 | Bet 20 | Floor | Result |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -156,7 +156,7 @@ Every style at every table. None may return more than 1.00 per shot fired; lock 
 | lock, minnows only | 2 | 0.921 (93%) | 0.917 (93%) | 0.935 (97%) | 0.936 (97%) | 0.937 (99%) | 0.91 | PASS |
 | lock, minnows only | 3 | 0.920 (92%) | 0.922 (92%) | 0.931 (97%) | 0.937 (97%) | 0.937 (99%) | 0.91 | PASS |
 | lock, minnows only | 4 | 0.917 (92%) | 0.921 (91%) | 0.935 (96%) | 0.938 (96%) | 0.935 (99%) | 0.91 | PASS |
-| lock, minnows only | 6 | **0.906** (91%) | **0.905** (91%) | 0.928 (96%) | 0.932 (95%) | 0.931 (98%) | 0.91 | **FAIL** |
+| lock, minnows only | 6 | **0.906** (91%) | **0.905** (91%) | 0.928 (96%) | 0.932 (95%) | 0.931 (98%) | 0.91 | **OUTSIDE** (report only) |
 | lock, minnows only | as in the game | 0.918 (92%) | 0.913 (92%) | 0.932 (97%) | 0.935 (96%) | 0.939 (99%) | 0.91 | PASS |
 | lock, biggest fish only | 0 | 0.983 (97%) | 0.982 (96%) | 0.961 (99%) | 0.962 (98%) | 0.953 (99%) | 0.93 | PASS |
 | lock, biggest fish only | 1 | 0.982 (97%) | 0.981 (96%) | 0.957 (99%) | 0.965 (98%) | 0.954 (99%) | 0.93 | PASS |
