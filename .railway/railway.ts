@@ -9,7 +9,7 @@ export default defineRailway(() => {
     expiryRules: [{ prefix: 'fish-cannon/', days: 30 }],
   });
 
-  const web = service('web', {
+  const web = service('fish-table', {
     source: github('Datarefugee/fish-table', { branch: 'main' }),
     build: { builder: 'DOCKERFILE', dockerfilePath: 'Dockerfile' },
     healthcheck: '/api/health',
@@ -32,7 +32,7 @@ export default defineRailway(() => {
 
   return project('fish-cannon', {
     // Set by hand, so it never appears in this file.
-    variables: { ignore: ['web/ADMIN_PASSWORD'] },
+    variables: { ignore: ['fish-table/ADMIN_PASSWORD'] },
     resources: [db, backups, web],
   });
 });
