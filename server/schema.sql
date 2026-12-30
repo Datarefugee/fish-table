@@ -92,6 +92,7 @@ CREATE TABLE IF NOT EXISTS shots (
 ALTER TABLE shots ADD COLUMN IF NOT EXISTS win bigint NOT NULL DEFAULT 0 CHECK (win >= 0);
 CREATE INDEX IF NOT EXISTS shots_player ON shots (player_id, id DESC);
 CREATE INDEX IF NOT EXISTS shots_session ON shots (session_id);
+CREATE INDEX IF NOT EXISTS shots_created ON shots (created_at);
 
 -- The answer given to each Idempotency-Key, replayed for duplicates.
 CREATE TABLE IF NOT EXISTS shot_requests (

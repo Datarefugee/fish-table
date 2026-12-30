@@ -8,6 +8,7 @@ import { Fish } from './fish';
 import { Effects, HitsLeft } from './fx';
 import { HitRateMonitor } from './hitrate';
 import { Hud } from './hud';
+import { showLeaderboard } from './leaderboard';
 import { Projectile } from './projectile';
 import { BOT_CANNON_SCALE, BotDirector } from './seats/bots';
 import { Feed, SeatPanel } from './seats/panel';
@@ -93,6 +94,10 @@ export class GameScene extends Phaser.Scene {
       betChanged: () => {
         this.gunner.step = this.wallet.step;
         this.cannon.setTier(this.wallet.step);
+      },
+      leaders: () => {
+        this.gunner.auto = false; // never spend coins behind the board
+        showLeaderboard();
       },
     }, DEBUG ? this.hitRate : undefined);
 

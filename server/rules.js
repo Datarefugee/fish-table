@@ -16,3 +16,6 @@ export const ODDS = [0, 1, 2, 3, 4].map((bots) => atTable(bots).map((s) => s.cha
 /** For pages opened before there were bots, which read this instead of ODDS. */
 export const CHANCES = ODDS[0];
 export const RTP = 0.95;
+const prizes = Object.values(MULTIPLIERS);
+/** Per shot and bet step, in bets: how widely honest results scatter around RTP. */
+export const VARIANCE = CALIBRATION.map(({ returnShare }) => RTP * returnShare.reduce((v, h, i) => v + h * prizes[i], 0) - RTP ** 2);

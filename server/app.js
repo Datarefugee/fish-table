@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { addToLedger, createSession, getBalance, hashToken, RETENTION, transaction } from './db.js';
+import { boardsFor, leaderboards } from './leaderboard.js';
 import { checkPassword, hashPassword } from './password.js';
 import { ipKey, rateLimit } from './rate-limit.js';
 import { sessionReport } from './report.js';
@@ -22,6 +23,8 @@ const MAX_KEY_LENGTH = 200;
 /** Largest single credit or debit. Keeps balances far inside the range a number can hold exactly. */
 const MAX_ADJUST = 1_000_000_000;
 const MAX_NOTE_LENGTH = 200;
+/** The leaderboards are worked out at most this often, however many players look. */
+const BOARDS_FOR = 5000; // ms
 const HEALTH_TIMEOUT = 3000; // ms
 const GAME = fileURLToPath(new URL('../dist', import.meta.url));
 
@@ -127,6 +130,17 @@ export function createApp(pool, limits = LIMITS) {
     const { rows: [{ online }] } = await pool.query(
       'SELECT count(DISTINCT player_id)::int AS online FROM sessions WHERE last_seen > now() - $1::interval', [ONLINE_WITHIN]);
     res.json({ online });
+  });
+
+  let boards, boardsUntil = 0;
+  const finishedDays = new Map();
+  app.get('/api/leaderboard', async (req, res) => {
+    if (Date.now() >= boardsUntil) {
+      boardsUntil = Date.now() + BOARDS_FOR;
+      boards = leaderboards(pool, Date.now(), finishedDays);
+      boards.catch(() => { boardsUntil = 0; });
+    }
+    res.json(boardsFor(await boards, req.player.id));
   });
 
   app.post('/api/daily', async (req, res) => {

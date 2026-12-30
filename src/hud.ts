@@ -18,6 +18,7 @@ const format = (n: number) => n.toLocaleString('en-US');
 export interface HudActions {
   trigger(pointer: Phaser.Input.Pointer): void;
   betChanged(): void;
+  leaders(): void;
 }
 
 /** Balance and shot counters, bet selector (bottom-left), fire button and AUTO / LOCK toggles (bottom-right). */
@@ -60,6 +61,10 @@ export class Hud {
         gunner.auto = false;
         void Promise.race([wallet.settle(), new Promise((r) => setTimeout(r, 4000))]).then(signOut);
       });
+    scene.add.graphics().setDepth(60).fillStyle(0x03142b, 0.6).fillRoundedRect(WIDTH - 270, 96, 250, 52, 16)
+      .lineStyle(2, 0x7fd0f2, 0.45).strokeRoundedRect(WIDTH - 270, 96, 250, 52, 16);
+    this.label(WIDTH - 145, 122, 'Leaderboard', 24, '#ffd45e');
+    scene.add.zone(WIDTH - 145, 122, 250, 52).setDepth(63).setInteractive({ useHandCursor: true }).on('pointerdown', actions.leaders);
     this.offline = this.label(WIDTH / 2, 130, 'Reconnecting…', 28, '#ffd45e').setVisible(false);
 
     // Below the balance. Hidden buttons take no taps, so the water behind stays playable.

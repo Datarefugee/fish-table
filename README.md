@@ -71,9 +71,19 @@ The game logs its real hit rate per bet step to the console every 60 seconds, an
 - Signing up, logging in and `GET /api/me` also return `odds`, the capture chances for 0 to 4 bots from `src/calibration.json`. The game rolls from those. `chances` repeats the ones for no bots, for pages opened before there were bots. The session report compares with the usual table of 3 bots, because the number of bots at each shot is not stored.
 - `POST /api/daily` gives 500 coins (ledger kind `daily`) if the balance is under 2,000 and the player's last daily coins were more than 20 hours ago, or never. It returns the balance and `next_daily_at`, or 409 `too_soon` or `balance_too_high` with the same fields. `next_daily_at` is null when there is no wait. The figures are in `src/daily.json`. The game shows a "Get coins" button when a player can have them.
 - `GET /api/online` returns how many players were seen in the last 90 seconds. The game asks once a minute while it is on screen.
+- `GET /api/leaderboard` returns both leaderboards as this player sees them. See below.
 - `POST /api/logout` ends the session.
 - Sessions expire after 30 days without use. A daily job deletes them, and idempotency records older than 30 days. Shots and the ledger are kept.
 - Behind a reverse proxy, set `CLIENT_IP_HEADER` to the header it puts the player's IP in, if it always overwrites that header, or else `TRUST_PROXY` to the number of proxies. With neither, all players share one IP limit. Rate limits are counted per server process. Use HTTPS in public, as passwords are sent to the server.
+
+### Leaderboards
+
+`server/leaderboard.js` works both boards out from the `shots` table. The game sends no scores.
+
+- **Points** are the fish's multiplier, whatever the shot cost. A day's score is the most points in 50 stored shots in a row. A week's score adds up a player's best 5 days. Days are UTC and weeks start on Monday. There are no prizes.
+- **Bots** are marked BOT. At most 4 are on a board, never in the first three places, which show as open until real players take them. Their scores depend on the date alone, from 30 to 80 a day, and each plays 3 days a week. Half of ordinary players beat 80 within about 200 shots. With 10 real players on a board its bots are gone.
+- **Days that are too lucky** are kept off, and the player is told so. The server has only the browser's word for a catch, so a day more than 5 sigma above the expected return does not count. Days under 60 shots are judged as if they had 60, so that two big catches early on are no problem. Of 19,000 simulated honest days one was held back, and only until more shots came in. The 3 sigma flag of the admin report would also hide honest players on a lucky day. A cheat who stays below the limit is still not caught.
+- The boards are refreshed at most every 5 seconds. Finished days are kept in memory, so only today's shots are read each time.
 
 ### Admin report
 

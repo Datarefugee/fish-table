@@ -14,6 +14,7 @@ import { createApp, STARTING_COINS } from '../app.js';
 import { backupConfig, backupIfDue } from '../backup.js';
 import { cleanup } from '../cleanup.js';
 import { addToLedger, applySchema, createPool, transaction } from '../db.js';
+import { boardsFor, botDays, ENOUGH_PLAYERS, leaderboards, rank } from '../leaderboard.js';
 import { ipKey } from '../rate-limit.js';
 import { sessionReport } from '../report.js';
 import { BET_STEPS, CHANCES, DAILY, MULTIPLIERS, ODDS } from '../rules.js';
@@ -114,7 +115,7 @@ test('same new username requested at once creates one player', async () => {
 
 test('every game route requires a session', async () => {
   for (const token of [undefined, 'bad']) {
-    for (const path of ['/api/me', '/api/online', '/api/admin/report', '/api/admin/player']) assert.equal((await call('GET', path, undefined, { token })).status, 401);
+    for (const path of ['/api/me', '/api/online', '/api/leaderboard', '/api/admin/report', '/api/admin/player']) assert.equal((await call('GET', path, undefined, { token })).status, 401);
     for (const path of ['/api/shot', '/api/logout', '/api/daily', '/api/admin/adjust']) assert.equal((await post(path, {}, { token, key: 'k' })).status, 401);
   }
 });
@@ -590,4 +591,120 @@ test('the online count is of players seen in the last 90 seconds, each once', as
   assert.equal(await online(b), 2); // a second device is still one player
   await pool.query("UPDATE sessions SET last_seen = now() - interval '91 seconds' WHERE player_id = $1", [a.id]);
   assert.equal(await online(b), 1);
+});
+
+const DAY = 24 * 60 * 60 * 1000;
+/** Noon on a Monday far ahead that no other test or run uses, so the board starts empty. */
+function emptyWeek() {
+  const day = Date.UTC(2200, 0, 6) + Math.floor(Math.random() * 40_000) * 7 * DAY; // 2200-01-06 is a Monday
+  return day + DAY / 2;
+}
+/** Stores shots directly: each entry is a species, or null for a miss. */
+async function store(p, at, shots, bet = 1) {
+  await pool.query(
+    `INSERT INTO shots (player_id, session_id, bet, species, hit, captured, win, created_at)
+     SELECT $1, 1, $2, s, s IS NOT NULL, s IS NOT NULL, 0, $3 FROM unnest($4::text[]) WITH ORDINALITY AS t (s, n) ORDER BY n`,
+    [p.id, bet, new Date(at), shots]);
+}
+const misses = (n) => Array(n).fill(null);
+
+test('leaderboard: the best 50 shots in a row, the same at any bet', async () => {
+  const now = emptyWeek();
+  const [a, b, c] = [await newPlayer(), await newPlayer(), await newPlayer()];
+  // 20 + 20 are 50 shots apart at most, the third turtle is one shot too far.
+  await store(a, now, ['turtle', ...misses(48), 'turtle', 'turtle']);
+  await store(b, now, ['turtle', ...misses(49), 'turtle'], 20);
+  await store(c, now, misses(60));
+  const { daily } = await leaderboards(pool, now);
+  const scores = Object.fromEntries(daily.rows.map((r) => [r.name, r.score]));
+  assert.deepEqual([scores[a.username], scores[b.username], scores[c.username]], [40, 20, undefined]);
+  // A fish that was hit but got away earns nothing.
+  await pool.query("INSERT INTO shots (player_id, session_id, bet, species, hit, captured, created_at) VALUES ($1, 1, 1, 'dragon', true, false, $2)", [c.id, new Date(now)]);
+  assert.ok(!(await leaderboards(pool, now)).daily.rows.some((r) => r.name === c.username));
+});
+
+test('leaderboard: days split at midnight UTC, weeks add up the best 5 days', async () => {
+  const monday = emptyWeek();
+  const p = await newPlayer();
+  await store(p, monday - DAY, ['shark']); // last week
+  const days = ['puffer', 'turtle', 'minnow', 'puffer', 'clownfish', 'turtle', 'puffer'];
+  for (const [i, fish] of days.entries()) await store(p, monday + i * DAY, [fish]);
+  const at = async (now) => {
+    const boards = boardsFor(await leaderboards(pool, now), p.id, now);
+    return [boards.daily.you.score, boards.weekly.you.score];
+  };
+  // The same with finished days remembered, which are not asked for again.
+  const finished = new Map();
+  for (const i of [5, 6]) assert.deepEqual((await leaderboards(pool, monday + i * DAY, finished)).weekly.rows, (await leaderboards(pool, monday + i * DAY)).weekly.rows);
+  assert.equal(finished.size, 6);
+  await leaderboards(pool, monday + 7 * DAY, finished);
+  assert.equal(finished.size, 0);
+  assert.deepEqual(await at(monday), [10, 10]);
+  assert.deepEqual(await at(monday + 2 * DAY), [3, 33]);
+  assert.deepEqual(await at(monday + 6 * DAY), [10, 70]); // without the 3 and the 5
+  assert.equal(boardsFor(await leaderboards(pool, monday + 7 * DAY), p.id).weekly.you, null);
+  const { daily, weekly } = boardsFor(await leaderboards(pool, monday), p.id, monday);
+  assert.deepEqual([daily.ends_in_ms, weekly.ends_in_ms], [DAY / 2, 6.5 * DAY]);
+});
+
+test('leaderboard: bots never take the first three places, and their scores ignore the players', async () => {
+  const now = emptyWeek();
+  const empty = (await leaderboards(pool, now)).daily.rows;
+  assert.deepEqual(empty.slice(0, 3), [1, 2, 3].map((place) => ({ place, open: true })));
+  const p = await newPlayer();
+  await store(p, now, ['shark', 'shark']); // 100, more than any bot
+  const after = (await leaderboards(pool, now)).daily.rows;
+  assert.deepEqual([after[0].name, after[0].place, after[1].open, after[2].open], [p.username, 1, true, true]);
+  const bots = (rows) => rows.filter((r) => r.bot).map((r) => [r.name, r.score]);
+  assert.deepEqual(bots(after), bots(empty));
+
+  for (let d = 0; d < 7 * 52; d++) {
+    const at = now + d * DAY;
+    const today = new Date(at).toISOString().slice(0, 10);
+    const week = botDays(at);
+    const playing = week.flatMap((b) => b.days).filter((x) => x.day === today);
+    assert.ok(playing.length >= 3 && playing.length <= 4);
+    assert.ok(week.every((b) => b.days.length <= 3 && b.days.every((x) => x.score >= 30 && x.score <= 80)));
+    assert.equal(new Set(week.map((b) => b.name)).size, week.length);
+  }
+});
+
+test('leaderboard: ties, distance to the next place, and no bots among 10 players', () => {
+  const people = (...scores) => scores.map((score, id) => ({ id, name: `p${id}`, score }));
+  const bots = [80, 60, 50, 40].map((score, i) => ({ name: `b${i}`, bot: true, score }));
+  const rows = rank(people(90, 70, 70, 60), bots);
+  assert.deepEqual(rows.map((r) => [r.place, r.name ?? 'open']), [[1, 'p0'], [2, 'open'], [3, 'open'], [4, 'b0'], [5, 'p1'], [5, 'p2'], [7, 'p3'], [8, 'b1'], [9, 'b2'], [10, 'b3']]);
+  const board = { ends: 0, rows, held: new Set() };
+  const you = (id) => boardsFor({ daily: board, weekly: board }, id).daily.you;
+  assert.deepEqual([0, 1, 2, 3].map((id) => you(id).to_next), [0, 10, 10, 11]);
+  const full = rank(people(...Array(ENOUGH_PLAYERS).fill(5)), bots);
+  assert.ok(full.every((r) => !r.bot && !r.open && r.place === 1));
+});
+
+test('leaderboard: a day that is too lucky is held back, a lucky one is not', async () => {
+  const now = emptyWeek();
+  const [cheat, lucky] = [await newPlayer(), await newPlayer()];
+  await store(cheat, now, [...Array(20).fill('dragon'), ...misses(20)]);
+  await store(cheat, now + DAY, ['minnow']);
+  await store(lucky, now, ['dragon', 'shark', ...misses(3)]);
+  const first = await leaderboards(pool, now);
+  assert.deepEqual([boardsFor(first, cheat.id).daily.you, boardsFor(first, cheat.id).daily.held], [null, true]);
+  assert.deepEqual([boardsFor(first, lucky.id).daily.you.score, boardsFor(first, lucky.id).daily.held], [125, false]);
+  // Only that day is lost.
+  assert.equal(boardsFor(await leaderboards(pool, now + DAY), cheat.id).weekly.you.score, 3);
+});
+
+test('leaderboard over the API: counts stored shots, ignores claims, shows no ids', async () => {
+  const to = await listen({ shot: NONE, login: NONE }); // a server of its own, as boards are kept for a few seconds
+  const p = await newPlayer();
+  for (const key of ['a', 'a', 'b']) await post('/api/shot', { bet: 20, ...caught('puffer'), score: 9999, points: 9999 }, { token: p.token, key });
+  const { status, body } = await call('GET', '/api/leaderboard', undefined, { token: p.token, to });
+  assert.equal(status, 200);
+  assert.deepEqual([body.daily.you.score, body.weekly.you.score], [20, 20]); // the repeat of a counts once
+  for (const { rows } of [body.daily, body.weekly]) assert.ok(rows.length <= 10 && rows.every((r) => !('id' in r)));
+});
+
+test('the ledger knows only the kinds of a coins-only game', async () => {
+  const { rows: [{ def }] } = await pool.query("SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid = 'ledger'::regclass AND conname = 'ledger_kind_check'");
+  assert.deepEqual(def.match(/'\w+'/g).sort(), ["'adjust'", "'daily'", "'shot'", "'win'"]);
 });
