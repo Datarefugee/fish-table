@@ -7,6 +7,8 @@ export const BET_STEPS = shared('bet-steps.json');
 export const MULTIPLIERS = shared('multipliers.json');
 /** Daily coins: how many, for balances under what, and the hours between them. */
 export const DAILY = shared('daily.json');
+/** Everything the shop sells, with its price in coins. */
+export const COSMETICS = shared('cosmetics.json');
 const { tables, typicalBots } = shared('calibration.json');
 const atTable = (bots) => tables.find((t) => t.bots === bots).steps;
 /** At the usual table. Which one each shot was fired at is not stored. */

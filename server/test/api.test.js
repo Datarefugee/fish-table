@@ -17,7 +17,7 @@ import { addToLedger, applySchema, createPool, transaction } from '../db.js';
 import { boardsFor, botDays, ENOUGH_PLAYERS, leaderboards, rank } from '../leaderboard.js';
 import { ipKey } from '../rate-limit.js';
 import { sessionReport } from '../report.js';
-import { BET_STEPS, CHANCES, DAILY, MULTIPLIERS, ODDS } from '../rules.js';
+import { BET_STEPS, CHANCES, COSMETICS, DAILY, MULTIPLIERS, ODDS } from '../rules.js';
 
 if (!process.env.TEST_DATABASE_URL) throw new Error('Set TEST_DATABASE_URL to a throwaway database');
 
@@ -116,7 +116,7 @@ test('same new username requested at once creates one player', async () => {
 test('every game route requires a session', async () => {
   for (const token of [undefined, 'bad']) {
     for (const path of ['/api/me', '/api/online', '/api/leaderboard', '/api/admin/report', '/api/admin/player']) assert.equal((await call('GET', path, undefined, { token })).status, 401);
-    for (const path of ['/api/shot', '/api/logout', '/api/daily', '/api/admin/adjust']) assert.equal((await post(path, {}, { token, key: 'k' })).status, 401);
+    for (const path of ['/api/shot', '/api/logout', '/api/daily', '/api/shop/buy', '/api/shop/wear', '/api/admin/adjust']) assert.equal((await post(path, {}, { token, key: 'k' })).status, 401);
   }
 });
 
@@ -581,6 +581,16 @@ test('a database from before daily coins is upgraded once, on boot', async () =>
   assert.deepEqual(await kinds(), [upgraded]); // left alone the second time
 });
 
+test('a database from before cosmetics is upgraded too, and keeps its rows', async () => {
+  const p = await newPlayer(1000);
+  await pool.query('ALTER TABLE ledger DROP CONSTRAINT ledger_kind_check');
+  await pool.query("ALTER TABLE ledger ADD CONSTRAINT ledger_kind_check CHECK (kind IN ('shot', 'win', 'adjust', 'daily')) NOT VALID");
+  assert.equal((await buyItem(p, 'name-mint', 'k')).status, 500);
+  assert.equal(await balance(p), 1000);
+  await applySchema(pool);
+  assert.equal((await buyItem(p, 'name-mint', 'k')).body.balance, 500);
+});
+
 test('the online count is of players seen in the last 90 seconds, each once', async () => {
   const [a, b] = [await newPlayer(100), await newPlayer(100)];
   await pool.query("UPDATE sessions SET last_seen = now() - interval '10 minutes'");
@@ -720,5 +730,63 @@ test('leaderboard: admins and test players are on no board', async () => {
 
 test('the ledger knows only the kinds of a coins-only game', async () => {
   const { rows: [{ def }] } = await pool.query("SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid = 'ledger'::regclass AND conname = 'ledger_kind_check'");
-  assert.deepEqual(def.match(/'\w+'/g).sort(), ["'adjust'", "'daily'", "'shot'", "'win'"]);
+  assert.deepEqual(def.match(/'\w+'/g).sort(), ["'adjust'", "'cosmetic'", "'daily'", "'shot'", "'win'"]);
+});
+
+const buyItem = (p, item, key = randomUUID(), price = COSMETICS.find((c) => c.id === item)?.price) => post('/api/shop/buy', { item, price }, { token: p.token, key });
+const wearItem = (p, kind, item) => post('/api/shop/wear', { kind, item }, { token: p.token });
+
+test('shop: buying debits the price once, hands the item over and puts it on', async () => {
+  const p = await newPlayer(3000);
+  const first = await buyItem(p, 'name-mint', 'one');
+  assert.deepEqual([first.status, first.body.balance, first.body.cosmetics], [200, 2500, { owned: ['name-mint'], worn: { name: 'name-mint' } }]);
+  assert.deepEqual(await buyItem(p, 'name-mint', 'one'), first); // a repeat gets the same answer
+  const again = await buyItem(p, 'name-mint', 'two');
+  assert.deepEqual([again.status, again.body.error, again.body.balance], [409, 'already_owned', 2500]);
+  assert.equal((await buyItem(p, 'name-coral', 'one')).status, 422); // the key belongs to another purchase
+  const { rows } = await pool.query("SELECT delta, note FROM ledger WHERE player_id = $1 AND kind = 'cosmetic'", [p.id]);
+  assert.deepEqual(rows, [{ delta: -500, note: 'name-mint' }]);
+  const { body } = await call('GET', '/api/me', undefined, { token: p.token });
+  assert.deepEqual([body.balance, body.cosmetics], [2500, first.body.cosmetics]);
+});
+
+test('shop: not enough coins, unknown items and old prices are refused', async () => {
+  const p = await newPlayer(400);
+  const poor = await buyItem(p, 'name-mint', 'k');
+  assert.deepEqual([poor.status, poor.body.error, poor.body.balance], [402, 'insufficient_balance', 400]);
+  await addToLedger(pool, p.id, 1000, 'adjust', 'test');
+  assert.equal((await buyItem(p, 'name-mint', 'k')).status, 402); // refused for good under that key
+  for (const price of [1, 0, -500, '500', undefined]) assert.equal((await post('/api/shop/buy', { item: 'name-mint', price }, { token: p.token, key: randomUUID() })).status, 409);
+  assert.equal((await buyItem(p, 'nope')).status, 404);
+  assert.equal((await post('/api/shop/buy', { item: 'name-mint', price: 500 }, { token: p.token })).status, 400);
+  assert.deepEqual([await balance(p), await count('cosmetics', p.id)], [1400, 0]);
+});
+
+test('shop: purchases at once cannot overspend or charge twice', async () => {
+  const p = await newPlayer(1200);
+  const same = await Promise.all(Array.from({ length: 5 }, () => buyItem(p, 'name-mint')));
+  assert.deepEqual(same.map((r) => r.status).sort(), [200, 409, 409, 409, 409]);
+  const q = await newPlayer(1200);
+  const both = await Promise.all([buyItem(q, 'name-coral'), buyItem(q, 'trail-lagoon')]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 402]);
+  assert.deepEqual([await balance(p), await balance(q)], [700, 200]);
+});
+
+test('shop: wear, switch and take off, only what is owned', async () => {
+  const p = await newPlayer(5000);
+  for (const item of ['name-mint', 'name-coral', 'trail-lagoon']) await buyItem(p, item);
+  const worn = async (...args) => (await wearItem(p, ...args)).body.cosmetics.worn;
+  assert.deepEqual(await worn('name', 'name-mint'), { name: 'name-mint', trail: 'trail-lagoon' });
+  assert.deepEqual(await worn('name', null), { trail: 'trail-lagoon' });
+  assert.equal((await wearItem(p, 'skin', 'skin-rose')).status, 403);
+  for (const [kind, item] of [['name', 'trail-lagoon'], ['hat', null], ['name', undefined], ['name', 'nope']]) assert.equal((await wearItem(p, kind, item)).status, 400);
+});
+
+test('shop: every item has a fixed price in coins and changes only a colour', () => {
+  assert.deepEqual(Object.fromEntries(['name', 'trail', 'skin'].map((k) => [k, COSMETICS.filter((c) => c.kind === k).length])), { name: 3, trail: 4, skin: 4 });
+  assert.equal(new Set(COSMETICS.map((c) => c.id)).size, COSMETICS.length);
+  for (const c of COSMETICS) {
+    assert.deepEqual(Object.keys(c), ['id', 'kind', 'label', 'price', 'colour']);
+    assert.ok(Number.isInteger(c.price) && c.price >= 500 && c.price <= 10_000 && /^#[0-9a-f]{6}$/.test(c.colour));
+  }
 });

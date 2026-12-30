@@ -1,3 +1,5 @@
+import { Wardrobe } from './cosmetics';
+
 /** Talks to the server. The browser keeps only the session token, never a balance. */
 const TOKEN = 'fish-cannon.token';
 
@@ -14,6 +16,7 @@ export interface Account extends Balance, DailyWait {
   username: string;
   /** Capture chance per roll, [bots at the table][bet step][species]. */
   odds: number[][][];
+  cosmetics: Wardrobe;
 }
 
 /** The server answered with an error. Anything else thrown here means it could not be reached. */

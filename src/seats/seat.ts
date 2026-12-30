@@ -3,7 +3,7 @@ export interface Seat {
   readonly id: number;
   readonly name: string;
   /** 0xrrggbb */
-  readonly colour: number;
+  colour: number;
   readonly kind: 'human' | 'bot';
   balance: number;
 }

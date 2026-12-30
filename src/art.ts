@@ -258,12 +258,13 @@ function barrel(tier: number): string {
     <circle cx="${TIERS[tier].pivot}" cy="${m}" r="11" fill="url(#a)" ${st}/>`);
 }
 
-function shot(tier: number): string {
+/** `plain` is white, to be tinted. */
+function shot(tier: number, plain = false): string {
   const [w, h] = TIERS[tier].shot;
   const r = TIERS[tier].radius;
   const hx = w - r - 4;
   const m = h / 2;
-  const [core, mid] = [['#fffbe0', '#ffc23d'], ['#f0ffea', '#5ee86f'], ['#eaffff', '#35d6f5'], ['#fff1e6', '#ff7a45'], ['#fff0fa', '#ff56b4']][tier];
+  const [core, mid] = [['#fffbe0', '#ffc23d'], ['#f0ffea', '#5ee86f'], ['#eaffff', '#35d6f5'], ['#fff1e6', '#ff7a45'], ['#fff0fa', '#ff56b4'], ['#ffffff', '#ffffff']][plain ? 5 : tier];
   return svg(w, h, `
     <defs>
       <linearGradient id="t" x1="0" x2="1"><stop offset="0" stop-color="${mid}" stop-opacity="0"/><stop offset="1" stop-color="${mid}" stop-opacity=".85"/></linearGradient>
@@ -319,6 +320,7 @@ export const STATIC_ART: [name: string, w: number, h: number, svg: string][] = [
   ...TIERS.flatMap((t, i): [string, number, number, string][] => [
     [`barrel${i}`, ...t.barrel, barrel(i)],
     [`shot${i}`, ...t.shot, shot(i)],
+    [`plainShot${i}`, ...t.shot, shot(i, true)],
   ]),
   ['mount', 220, 120, mount()],
   ['panel', 212, 176, panel('#03142b', '#7fd0f2', 2.5)],

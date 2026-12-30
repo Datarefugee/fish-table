@@ -1,5 +1,6 @@
 import { Account, api, ApiError, Balance, DailyWait, newKey } from './api';
 import { BET_STEPS, DAILY, Species } from './config';
+import { Cosmetic, Kind, Wardrobe } from './cosmetics';
 
 /** Stop firing while this many finished shots wait for the server. */
 const MAX_WAITING = 30;
@@ -26,6 +27,8 @@ export class Wallet {
   readonly username: string;
   /** Capture chances by number of bots at the table, from the server. */
   readonly odds: number[][][];
+  /** What the player owns and wears. Replaced whenever the server sends it. */
+  cosmetics: Wardrobe;
   /** False while requests are failing and being retried. */
   online = true;
   /** Counts the times the display had to be corrected. The HUD flashes when it changes. */
@@ -42,11 +45,13 @@ export class Wallet {
   private syncing?: Promise<void>;
   /** When daily coins are due, on this device's clock. */
   private dailyAt = 0;
+  /** Daily coins or a purchase are on their way. */
   private claiming = false;
 
   constructor(account: Account, private readonly signedOut: () => void) {
     this.username = account.username;
     this.odds = account.odds;
+    this.cosmetics = account.cosmetics;
     this.latest = account;
     this.settled = account.balance;
     this.waitForDaily(account);
@@ -103,6 +108,37 @@ export class Wallet {
     } finally {
       this.claiming = false;
     }
+  }
+
+  /** Wins on their way to the server cannot be spent yet. */
+  canPay(price: number): boolean {
+    return this.online && !this.syncing && this.settled - this.openBets >= price;
+  }
+
+  /** Buys an item and puts it on. Resolves to true if it worked. */
+  async buy(item: Cosmetic): Promise<boolean> {
+    this.claiming = true;
+    try {
+      const answer = await this.send<Balance & { cosmetics: Wardrobe }>('shop/buy', { item: item.id, price: item.price }, newKey());
+      if (!answer) {
+        this.resync();
+        return false;
+      }
+      this.cosmetics = answer.cosmetics;
+      this.settled -= item.price;
+      this.claiming = false;
+      this.take(answer);
+      return true;
+    } finally {
+      this.claiming = false;
+    }
+  }
+
+  /** Puts an owned item on, or with null takes that kind off. */
+  async wear(kind: Kind, item: string | null): Promise<boolean> {
+    const answer = await this.send<{ cosmetics: Wardrobe }>('shop/wear', { kind, item });
+    if (answer) this.cosmetics = answer.cosmetics;
+    return answer !== undefined;
   }
 
   private waitForDaily({ daily_wait_ms }: DailyWait): void {
@@ -168,6 +204,7 @@ export class Wallet {
       const account = await this.send<Account>('me');
       if (account) {
         this.waitForDaily(account);
+        this.cosmetics = account.cosmetics;
         this.correct(account, true);
       }
       this.syncing = undefined;
@@ -181,7 +218,7 @@ export class Wallet {
     this.corrections++;
   }
 
-  /** Shots and daily coins sent and not yet answered. */
+  /** Shots, daily coins and purchases sent and not yet answered. */
   private sent = 0;
 
   /** Retries with the same key until the server answers. Returns undefined if it refused. */

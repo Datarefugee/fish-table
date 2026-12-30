@@ -20,6 +20,7 @@ export interface HudActions {
   trigger(pointer: Phaser.Input.Pointer): void;
   betChanged(): void;
   leaders(): void;
+  shop(): void;
 }
 
 /** Balance and shot counters, bet selector (bottom-left), fire button and AUTO / LOCK toggles (bottom-right). */
@@ -33,6 +34,7 @@ export class Hud {
   private readonly warning: Phaser.GameObjects.Image;
   private readonly auto: Phaser.GameObjects.Image;
   private readonly lock: Phaser.GameObjects.Image;
+  private readonly name: Phaser.GameObjects.Text;
   private readonly offline: Phaser.GameObjects.Text;
   private readonly claim: Phaser.GameObjects.Image;
   private readonly claimLabel: Phaser.GameObjects.Text;
@@ -58,16 +60,20 @@ export class Hud {
     this.balance = this.label(250, 50, '', 32, COINS).setOrigin(1, 0.5);
     this.shots = this.label(WIDTH - 42, 50, '', 28, '#e8faff').setOrigin(1, 0.5);
 
-    this.label(WIDTH / 2, 38, wallet.username, 18, '#e8faff').setScale(Math.min(1, 14 / wallet.username.length));
+    this.name = this.label(WIDTH / 2, 38, wallet.username, 18, '#e8faff').setScale(Math.min(1, 14 / wallet.username.length));
     this.label(WIDTH / 2, 64, 'Log out', 18, '#8fc9e6').setPadding(24, 10).setInteractive({ useHandCursor: true })
       .once('pointerdown', () => {
         gunner.auto = false;
         void Promise.race([wallet.settle(), new Promise((r) => setTimeout(r, 4000))]).then(signOut);
       });
-    scene.add.graphics().setDepth(60).fillStyle(0x03142b, 0.6).fillRoundedRect(WIDTH - 270, 96, 250, 52, 16)
-      .lineStyle(2, 0x7fd0f2, 0.45).strokeRoundedRect(WIDTH - 270, 96, 250, 52, 16);
-    this.label(WIDTH - 145, 122, 'Leaderboard', 24, '#ffd45e');
-    scene.add.zone(WIDTH - 145, 122, 250, 52).setDepth(63).setInteractive({ useHandCursor: true }).on('pointerdown', actions.leaders);
+    scene.add.graphics().setDepth(60).fillStyle(0x03142b, 0.6).fillRoundedRect(WIDTH - 270, 96, 121, 52, 16).fillRoundedRect(WIDTH - 141, 96, 121, 52, 16)
+      .lineStyle(2, 0x7fd0f2, 0.45).strokeRoundedRect(WIDTH - 270, 96, 121, 52, 16).strokeRoundedRect(WIDTH - 141, 96, 121, 52, 16);
+    const link = (x: number, text: string, onDown: () => void) => {
+      this.label(x, 122, text, 24, '#ffd45e');
+      scene.add.zone(x, 122, 121, 60).setDepth(63).setInteractive({ useHandCursor: true }).on('pointerdown', onDown);
+    };
+    link(WIDTH - 209.5, 'Ranks', actions.leaders);
+    link(WIDTH - 80.5, 'Shop', actions.shop);
     this.offline = this.label(WIDTH / 2, 180, 'Reconnecting…', 28, '#ffd45e').setVisible(false);
 
     this.speakers = {
@@ -111,6 +117,11 @@ export class Hud {
 
   private button(x: number, y: number, frame: string, onDown: (pointer: Phaser.Input.Pointer) => void): Phaser.GameObjects.Image {
     return this.scene.add.image(x, y, ATLAS, frame).setDepth(62).setInteractive({ useHandCursor: true }).on('pointerdown', onDown);
+  }
+
+  /** Null for the standard colour. */
+  setNameColour(colour: string | null): void {
+    this.name.setColor(colour ?? '#e8faff');
   }
 
   update(dt: number): void {

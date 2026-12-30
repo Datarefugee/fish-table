@@ -1,0 +1,13 @@
+[
+  { "id": "name-mint", "kind": "name", "label": "Mint name", "price": 500, "colour": "#8dffc8" },
+  { "id": "name-coral", "kind": "name", "label": "Coral name", "price": 1000, "colour": "#ff9d8a" },
+  { "id": "name-violet", "kind": "name", "label": "Violet name", "price": 1500, "colour": "#d3b0ff" },
+  { "id": "trail-lagoon", "kind": "trail", "label": "Lagoon trail", "price": 1000, "colour": "#4fe3ff" },
+  { "id": "trail-kelp", "kind": "trail", "label": "Kelp trail", "price": 2000, "colour": "#7dff6b" },
+  { "id": "trail-ember", "kind": "trail", "label": "Ember trail", "price": 3500, "colour": "#ff7a3c" },
+  { "id": "trail-orchid", "kind": "trail", "label": "Orchid trail", "price": 5000, "colour": "#ff7af0" },
+  { "id": "skin-seafoam", "kind": "skin", "label": "Seafoam cannon", "price": 2000, "colour": "#7dffd0" },
+  { "id": "skin-rose", "kind": "skin", "label": "Rose cannon", "price": 4000, "colour": "#ff9ab8" },
+  { "id": "skin-royal", "kind": "skin", "label": "Royal cannon", "price": 7000, "colour": "#a68cff" },
+  { "id": "skin-sunken-gold", "kind": "skin", "label": "Sunken gold cannon", "price": 10000, "colour": "#ffc93c" }
+]

@@ -11,16 +11,22 @@ export class Cannon {
   angle = -Math.PI / 2;
   private recoil = 0;
   private readonly barrel: Phaser.GameObjects.Image;
+  private readonly mount: Phaser.GameObjects.Image;
 
   constructor(scene: Phaser.Scene) {
     this.barrel = scene.add.image(CANNON_X, CANNON_Y, ATLAS, 'barrel0').setDepth(40);
-    scene.add.image(CANNON_X, HEIGHT + 2, ATLAS, 'mount').setOrigin(0.5, 1).setDepth(41);
+    this.mount = scene.add.image(CANNON_X, HEIGHT + 2, ATLAS, 'mount').setOrigin(0.5, 1).setDepth(41);
     this.setTier(0);
   }
 
   setTier(tier: number): void {
     const { barrel: [w], pivot } = TIERS[tier];
     this.barrel.setFrame(`barrel${tier}`).setOrigin(pivot / w, 0.5);
+  }
+
+  /** Tints the whole cannon; null for its own colours. */
+  setSkin(colour: number | null): void {
+    for (const part of [this.barrel, this.mount]) part.setTint(colour ?? 0xffffff);
   }
 
   /** Snaps to the shot's angle and kicks back. */

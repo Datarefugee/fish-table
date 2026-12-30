@@ -4,6 +4,7 @@ import { api } from './api';
 import { Cannon, SideCannon } from './cannon';
 import { MIN_SHOT_INTERVAL, WIDTH } from './config';
 import { aimAngle, FishState, Gunner, ShotState, World } from './core';
+import { Wardrobe, wornColour } from './cosmetics';
 import { Fish } from './fish';
 import { Effects, HitsLeft } from './fx';
 import { HitRateMonitor } from './hitrate';
@@ -13,6 +14,7 @@ import { Projectile } from './projectile';
 import { BOT_CANNON_SCALE, BotDirector } from './seats/bots';
 import { Feed, SeatPanel } from './seats/panel';
 import { css, mounts, PLAYER_COLOUR, Seat, SEATS } from './seats/seat';
+import { showShop } from './shop';
 import { Sound } from './sound';
 import { ATLAS, buildAtlas, buildBackgroundTextures } from './textures';
 import { Ticket, Wallet } from './wallet';
@@ -46,6 +48,9 @@ export class GameScene extends Phaser.Scene {
   private crosshair!: Phaser.GameObjects.Image;
   private hitsLeft!: HitsLeft;
   private lastShotAt = -Infinity;
+  /** The looks on screen now, and the colour of the player's shots in them. */
+  private wearing?: Wardrobe;
+  private trail: number | null = null;
   /** The player's seat, picked at random. Bots come and go in the others. */
   private readonly me: Seat;
   private bots!: BotDirector;
@@ -100,6 +105,10 @@ export class GameScene extends Phaser.Scene {
       leaders: () => {
         this.gunner.auto = false; // never spend coins behind the board
         showLeaderboard();
+      },
+      shop: () => {
+        this.gunner.auto = false;
+        showShop(this.wallet);
       },
     }, DEBUG ? this.hitRate : undefined);
 
@@ -183,9 +192,20 @@ export class GameScene extends Phaser.Scene {
     this.audio.wake();
     gunner.fired();
     this.tickets.set(shot, this.wallet.fire());
-    this.projectiles[world.shots.indexOf(shot)].appear();
+    const sprite = this.projectiles[world.shots.indexOf(shot)];
+    if (this.trail === null) sprite.appear();
+    else sprite.appearIn(this.trail);
     this.cannon.kick(gunner.angle);
     this.effects.muzzle(shot.x, shot.y, gunner.step);
+  }
+
+  private dress(look: Wardrobe): void {
+    this.wearing = look;
+    this.trail = wornColour(look, 'trail');
+    this.cannon.setSkin(wornColour(look, 'skin'));
+    const name = wornColour(look, 'name');
+    this.me.colour = name ?? PLAYER_COLOUR;
+    this.hud.setNameColour(name === null ? null : css(name));
   }
 
   private onHit(shot: ShotState, fish: FishState, captured: boolean): void {
@@ -212,6 +232,7 @@ export class GameScene extends Phaser.Scene {
     const dt = Math.min(delta, 100) / 1000;
     const { world, gunner } = this;
 
+    if (this.wallet.cosmetics !== this.wearing) this.dress(this.wallet.cosmetics);
     world.update(dt);
     this.hitRate.update(dt);
     for (const f of this.fish) f.sync(dt, this.me.id);

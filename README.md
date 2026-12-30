@@ -64,7 +64,7 @@ The game logs its real hit rate per bet step to the console every 60 seconds, an
 
 ## Server
 
-`server/` is an Express + Postgres API. It needs the `src/` folder beside it, because both read `bet-steps.json`, `multipliers.json` and `calibration.json` there.
+`server/` is an Express + Postgres API. It needs the `src/` folder beside it, because both read `bet-steps.json`, `multipliers.json`, `calibration.json`, `daily.json` and `cosmetics.json` there.
 
     cd server && npm install
     npm run seed                 # test player with 100000 coins; prints a password and a token
@@ -83,6 +83,15 @@ The game logs its real hit rate per bet step to the console every 60 seconds, an
 - `POST /api/logout` ends the session.
 - Sessions expire after 30 days without use. A daily job deletes them, and idempotency records older than 30 days. Shots and the ledger are kept.
 - Behind a reverse proxy, set `CLIENT_IP_HEADER` to the header it puts the player's IP in, if it always overwrites that header, or else `TRUST_PROXY` to the number of proxies. With neither, all players share one IP limit. Rate limits are counted per server process. Use HTTPS in public, as passwords are sent to the server.
+
+### Shop
+
+`src/cosmetics.json` lists 11 colours for the cannon, shots and name, with fixed prices in coins. They are looks only: nothing in `src/core.ts` or the odds knows about them. There is no other way to pay, and no gifting, trading or resale.
+
+- `POST /api/shop/buy` with `{"item", "price"}` and an `Idempotency-Key` debits the price (ledger kind `cosmetic`), adds the item and puts it on, in one transaction. `price` is what the player was shown; if it is not the current one the answer is 409 `price_changed`.
+- `POST /api/shop/wear` with `{"kind", "item"}` puts an owned item on; `item` null takes that kind off.
+- Signing up, logging in and `GET /api/me` return `cosmetics`: what the player owns and wears.
+- An item can be repriced or removed in the file. A removed one disappears from its owners, so give the coins back with an adjustment.
 
 ### Leaderboards
 

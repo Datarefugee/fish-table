@@ -8,6 +8,7 @@ import { checkPassword, hashPassword } from './password.js';
 import { ipKey, rateLimit } from './rate-limit.js';
 import { sessionReport } from './report.js';
 import { BET_STEPS, CHANCES, DAILY, MULTIPLIERS, ODDS } from './rules.js';
+import { buy, cosmeticsOf, findItem, isKind, wear } from './shop.js';
 
 export const STARTING_COINS = 500;
 /** A little over the minute between the game's requests. */
@@ -84,7 +85,7 @@ export function createApp(pool, limits = LIMITS) {
       const player = await createPlayer(db, input.username, hash);
       if (!player) return;
       const { id, ...account } = player;
-      return { token: await createSession(db, id), ...account, ...(await dailyWait(db, id)), chances: CHANCES, odds: ODDS };
+      return { token: await createSession(db, id), ...account, ...(await dailyWait(db, id)), cosmetics: await cosmeticsOf(db, id), chances: CHANCES, odds: ODDS };
     });
     if (!created) return res.status(409).json({ error: 'username_taken' });
     res.status(201).json(created);
@@ -101,7 +102,7 @@ export function createApp(pool, limits = LIMITS) {
       return res.status(401).json({ error: 'wrong_username_or_password' });
     }
     const token = await createSession(pool, player.id);
-    res.json({ token, username: player.username, ...(await getBalance(pool, player.id)), ...(await dailyWait(pool, player.id)), chances: CHANCES, odds: ODDS });
+    res.json({ token, username: player.username, ...(await getBalance(pool, player.id)), ...(await dailyWait(pool, player.id)), cosmetics: await cosmeticsOf(pool, player.id), chances: CHANCES, odds: ODDS });
   });
 
   // Every /api route below this line needs a session.
@@ -122,7 +123,7 @@ export function createApp(pool, limits = LIMITS) {
 
   app.get('/api/me', async (req, res) => {
     const { id, username } = req.player;
-    res.json({ username, ...(await getBalance(pool, id)), ...(await dailyWait(pool, id)), chances: CHANCES, odds: ODDS });
+    res.json({ username, ...(await getBalance(pool, id)), ...(await dailyWait(pool, id)), cosmetics: await cosmeticsOf(pool, id), chances: CHANCES, odds: ODDS });
   });
 
   // Players with the game open: it asks once a minute, and every request marks the session as seen.
@@ -146,6 +147,37 @@ export function createApp(pool, limits = LIMITS) {
   app.post('/api/daily', async (req, res) => {
     const { status, response } = await transaction(pool, (db) => giveDaily(db, req.player.id));
     res.status(status).json(response);
+  });
+
+  // The price the player was shown comes along, so that nobody pays another one.
+  app.post('/api/shop/buy', async (req, res) => {
+    const item = findItem(req.body?.item);
+    if (!item) return res.status(404).json({ error: 'no_such_item' });
+    if (req.body.price !== item.price) return res.status(409).json({ error: 'price_changed' });
+    const key = idempotencyKey(req, res);
+    if (!key) return;
+    const { status, response } = await transaction(pool, async (db) => {
+      await lockPlayers(db, req.player.id);
+      const asked = [req.player.id, `buy:${key}`, item.price, item.id];
+      const prior = await priorAnswer(db, ...asked);
+      if (prior) return prior;
+      const answer = await buy(db, req.player.id, item);
+      await rememberAnswer(db, ...asked, answer);
+      return answer;
+    });
+    res.status(status).json(response);
+  });
+
+  // `item` null takes that kind off. Harmless to repeat, so it needs no key.
+  app.post('/api/shop/wear', async (req, res) => {
+    const { kind, item } = req.body ?? {};
+    if (!isKind(kind) || (item !== null && findItem(item)?.kind !== kind)) return res.status(400).json({ error: 'invalid_item' });
+    const cosmetics = await transaction(pool, async (db) => {
+      await lockPlayers(db, req.player.id);
+      return (await wear(db, req.player.id, kind, item)) && cosmeticsOf(db, req.player.id);
+    });
+    if (!cosmetics) return res.status(403).json({ error: 'not_owned' });
+    res.json({ cosmetics });
   });
 
   app.post('/api/logout', async (req, res) => {

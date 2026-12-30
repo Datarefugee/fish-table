@@ -10,10 +10,19 @@ export class Projectile extends Phaser.GameObjects.Sprite {
     this.setDepth(30).setActive(false).setVisible(false);
   }
 
-  /** Call when the slot is launched. A colour marks another seat's shot. */
+  /** Call when the slot is launched. Another seat's shot is drawn in its colour, smaller and fainter. */
   appear(colour: number | null = null, scale = 1): void {
+    this.launch(`shot${this.slot.step}`, colour, scale, colour === null ? 1 : 0.75);
+  }
+
+  /** The player's own shot, in a colour from the shop. */
+  appearIn(colour: number): void {
+    this.launch(`plainShot${this.slot.step}`, colour, 1, 1);
+  }
+
+  private launch(frame: string, colour: number | null, scale: number, alpha: number): void {
     const { radius, shot: [w] } = TIERS[this.slot.step];
-    this.setFrame(`shot${this.slot.step}`).setScale(scale).setAlpha(colour === null ? 1 : 0.75);
+    this.setFrame(frame).setScale(scale).setAlpha(alpha);
     if (colour === null) this.clearTint();
     else this.setTint(colour);
     // Origin on the glowing head, which is where the slot's position is.

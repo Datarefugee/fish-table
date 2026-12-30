@@ -33,19 +33,19 @@ CREATE TABLE IF NOT EXISTS ledger (
   player_id     bigint NOT NULL REFERENCES players (id),
   delta         bigint NOT NULL CHECK (delta <> 0),
   balance_after bigint NOT NULL CONSTRAINT ledger_balance_not_negative CHECK (balance_after >= 0),
-  kind          text NOT NULL CONSTRAINT ledger_kind_check CHECK (kind IN ('shot', 'win', 'adjust', 'daily')),
+  kind          text NOT NULL CONSTRAINT ledger_kind_check CHECK (kind IN ('shot', 'win', 'adjust', 'daily', 'cosmetic')),
   note          text,
   admin_id      bigint,
   created_at    timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS ledger_player_newest ON ledger (player_id, id DESC);
--- Databases made before daily coins have the shorter list of kinds. Replaced once, not on every boot.
+-- Older databases have a shorter list of kinds. Replaced once, not on every boot.
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'ledger'::regclass AND conname = 'ledger_kind_check'
-                 AND pg_get_constraintdef(oid) LIKE '%''daily''%') THEN
+                 AND pg_get_constraintdef(oid) LIKE '%''cosmetic''%') THEN
     ALTER TABLE ledger DROP CONSTRAINT IF EXISTS ledger_kind_check;
-    ALTER TABLE ledger ADD CONSTRAINT ledger_kind_check CHECK (kind IN ('shot', 'win', 'adjust', 'daily'));
+    ALTER TABLE ledger ADD CONSTRAINT ledger_kind_check CHECK (kind IN ('shot', 'win', 'adjust', 'daily', 'cosmetic'));
   END IF;
 END $$;
 CREATE INDEX IF NOT EXISTS ledger_daily ON ledger (player_id, id DESC) WHERE kind = 'daily';
@@ -74,6 +74,16 @@ BEGIN
 END $$;
 CREATE OR REPLACE TRIGGER ledger_append_only BEFORE UPDATE OR DELETE OR TRUNCATE ON ledger
   FOR EACH STATEMENT EXECUTE FUNCTION ledger_append_only();
+
+-- Looks a player has bought. Prices and names are in src/cosmetics.json.
+CREATE TABLE IF NOT EXISTS cosmetics (
+  player_id  bigint NOT NULL REFERENCES players (id),
+  item       text NOT NULL,
+  ledger_id  bigint NOT NULL UNIQUE, -- the ledger row that paid for it
+  worn       boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (player_id, item)
+);
 
 CREATE TABLE IF NOT EXISTS shots (
   id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
