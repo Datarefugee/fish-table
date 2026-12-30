@@ -1,3 +1,4 @@
+import { tierOf } from './celebrate';
 import { hertz, renderMusic } from './music';
 
 /** Which sounds the player wants. Kept in the browser between visits. */
@@ -12,34 +13,66 @@ export const STREAK_TIME = 2000;
 /** One step up this scale per catch in a streak, then it stays on the last. MIDI notes, D major pentatonic. */
 export const STREAK_NOTES = [74, 76, 78, 81, 83, 86, 88, 90, 93, 95, 98];
 
-/** A water-drop pop, deeper for bigger fish, then coins: one clink, or up to four for the big prizes. */
+type Voice = (type: OscillatorType, start: number, level: number, length: number, from: number, to?: number, attack?: number) => void;
+
+/** One coin landing: a note and the ring of metal, partials that are not in tune with it. */
+function clink(voice: Voice, at: number, note: number, level = 1): void {
+  voice('sine', at, 0.3 * level, 0.42, note);
+  voice('sine', at, 0.13 * level, 0.2, note * 2.76);
+  voice('triangle', at, 0.05 * level, 0.09, note * 5.4);
+}
+
+/** Coins pouring out, quieter towards the end. In a fixed order, high and low mixed. */
+function shower(voice: Voice, at: number, coins: number, seconds: number): void {
+  for (let i = 0; i < coins; i++) {
+    const midi = STREAK_NOTES[3 + (i * 5) % (STREAK_NOTES.length - 3)];
+    clink(voice, at + (i / coins) * seconds, hertz(midi), 0.45 * (1 - 0.6 * (i / coins)));
+  }
+}
+
+/** The sound of a catch, by the size of the prize. `step` is how far the streak has come. */
 export function playCapture(ctx: BaseAudioContext, out: AudioNode, at: number, step: number, multiplier: number): void {
-  const voice = (type: OscillatorType, start: number, level: number, length: number, from: number, to = from) => {
+  const voice: Voice = (type, start, level, length, from, to = from, attack = 0.004) => {
     const osc = ctx.createOscillator();
     osc.type = type;
     osc.frequency.setValueAtTime(from, start);
     if (to !== from) osc.frequency.exponentialRampToValueAtTime(to, start + length * 0.6);
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0, start);
-    gain.gain.linearRampToValueAtTime(level, start + 0.004);
+    gain.gain.linearRampToValueAtTime(level, start + attack);
     gain.gain.exponentialRampToValueAtTime(0.0005, start + length);
     osc.connect(gain).connect(out);
     osc.start(start);
     osc.stop(start + length);
   };
-  const size = Math.log2(multiplier / 3); // 0 for a minnow, 4.6 for a dragon
-  const low = 260 / 2 ** (size / 4);
-  voice('sine', at, 0.7, 0.11 + size * 0.03, low, low * 3.2);
-
   const note = hertz(STREAK_NOTES[Math.min(step, STREAK_NOTES.length - 1)]);
-  const clinks = 1 + Math.min(3, Math.floor(size * 0.75));
-  for (let i = 0; i < clinks; i++) {
-    const start = at + 0.06 + i * 0.075;
-    voice('sine', start, 0.3, 0.42, note);
-    // The ring of metal: partials that are not in tune with the note.
-    voice('sine', start, 0.13, 0.2, note * 2.76);
-    voice('triangle', start, 0.05, 0.09, note * 5.4);
+  const tier = tierOf(multiplier);
+
+  if (tier === 'dragon') {
+    // Fanfare: three short notes and a held D major chord, brass-like from two slightly detuned saws.
+    const brass = (start: number, midi: number, length: number, level: number) => {
+      for (const detune of [0.997, 1.003]) voice('sawtooth', start, level, length, hertz(midi) * detune, undefined, 0.025);
+    };
+    voice('sine', at, 0.8, 0.9, 110, 37);
+    [62, 66, 69].forEach((midi, i) => brass(at + i * 0.13, midi, 0.24, 0.2));
+    for (const midi of [50, 62, 66, 69, 74]) brass(at + 0.42, midi, 1.7, 0.13);
+    shower(voice, at + 0.5, 20, 1.7);
+    return;
   }
+  if (tier === 'large') {
+    // A deep boom, a rush upwards, then the streak's note on top of pouring coins.
+    voice('sine', at, 0.9, 0.7, 150, 42);
+    voice('triangle', at, 0.25, 0.4, 147, 880);
+    clink(voice, at + 0.2, note);
+    shower(voice, at + 0.28, 10, 0.9);
+    return;
+  }
+  // A water-drop pop, deeper for bigger fish, then a coin or up to three.
+  const size = Math.log2(multiplier / 3); // 0 for a minnow, 2.7 for a turtle
+  const low = 260 / 2 ** (size / 4);
+  voice('sine', at, tier === 'small' ? 0.5 : 0.7, 0.11 + size * 0.03, low, low * 3.2);
+  const coins = tier === 'small' ? 1 : multiplier >= 20 ? 3 : 2;
+  for (let i = 0; i < coins; i++) clink(voice, at + 0.06 + i * 0.075, note);
 }
 
 function load(): Record<Channel, boolean> {

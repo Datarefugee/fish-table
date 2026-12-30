@@ -4,7 +4,7 @@ The game has no audio files. Every sound is made by the player's browser from co
 
 | Sound | Where | Source |
 | --- | --- | --- |
-| Capture pop, coin clinks, rising streak notes | `src/sound.ts` | Written for this game |
+| Capture pop, coin clinks, rising streak notes, shark boom, dragon fanfare | `src/sound.ts` | Written for this game |
 | Background music, a 48 second loop | `src/music.ts` | Composed as code for this game: chords, bells and filtered noise |
 
 - No recordings, samples, loops, MIDI files or sound libraries are used, so there is no third-party licence and nobody to credit.

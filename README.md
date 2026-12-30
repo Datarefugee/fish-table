@@ -48,11 +48,26 @@ Every extra bot takes more fish the player has already shot at, so each number o
 
 `?room=` labels the table. Nothing is networked yet.
 
+### Catch effects
+
+`tierOf` in `src/celebrate.ts` sorts catches by prize multiplier, for both `src/fx.ts` and `src/sound.ts`. Most catches are small and stay quiet, so that the big ones stand out.
+
+| Prize | On screen | Sound |
+| --- | --- | --- |
+| 3x, 5x | Small pop | Pop, one clink |
+| 10x, 20x | Bigger burst, 2 or 3 coins, small shake | Pop, 2 or 3 clinks |
+| 50x | Large burst, 18 coins, real shake | Boom and pouring coins |
+| 75x | Screen flash, 44 coins, strongest shake | Fanfare |
+
+- `MOST` in `src/fx.ts` caps what is alive at once at 190 sparks, bubbles and coins, however much is caught.
+- Bots' catches never shake, flash, throw coins or make a sound.
+- With "reduce motion" on in the player's device there is no shake, and the flash is a quarter as strong.
+
 ### Sound
 
 Everything is made in the browser by code; there are no audio files. `AUDIO.md` records where it comes from. Nothing is created before the first shot, because phones block sound until the player touches the screen.
 
-- `src/sound.ts`: each of the player's own catches is a pop and one to four coin clinks. Catches within 2 seconds of each other are a streak, and each one plays the next note up. Bots make no sound.
+- `src/sound.ts`: the player's own catches, by size of prize (above). Catches within 2 seconds of each other are a streak, and each one plays the next note up. Bots make no sound.
 - `src/music.ts`: a quiet 48 second loop, rendered once in the background.
 - The two buttons at the top switch effects and music. The choice stays in the browser.
 

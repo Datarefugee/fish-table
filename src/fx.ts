@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
-import { HEIGHT, Species, WIDTH } from './config';
+import { Tier, tierOf } from './celebrate';
+import { HEIGHT, WIDTH } from './config';
 import { FishState } from './core';
 import { Fish } from './fish';
 import { ATLAS } from './textures';
@@ -95,6 +96,30 @@ export class HitsLeft extends Phaser.GameObjects.Text {
   }
 }
 
+interface Show {
+  sparks: number;
+  bubbles: number;
+  /** Size of the glow and rings, and speed of the sparks. */
+  burst: number;
+  /** Coins thrown up from the fish, by multiplier, and raining from the top. */
+  coins(multiplier: number): number;
+  rain: number;
+  /** ms and strength, as a part of the screen's width. */
+  shake?: [ms: number, strength: number];
+}
+
+/** Most catches are small, and stay quiet so that the big ones stand out. */
+const SHOWS: Record<Tier, Show> = {
+  small: { sparks: 6, bubbles: 3, burst: 0.7, coins: () => 0, rain: 0 },
+  medium: { sparks: 18, bubbles: 7, burst: 1.1, coins: (m) => (m >= 20 ? 3 : 2), rain: 0, shake: [130, 0.0025] },
+  large: { sparks: 40, bubbles: 14, burst: 1.9, coins: () => 18, rain: 0, shake: [320, 0.009] },
+  dragon: { sparks: 45, bubbles: 16, burst: 2.8, coins: () => 14, rain: 30, shake: [450, 0.011] },
+};
+/** The most of each kind alive at once, however much is caught: 190 in all. */
+const MOST = { sparks: 90, bubbles: 40, coins: 60 };
+const FLASH_TIME = 0.6; // seconds
+const FLASH_ALPHA = 0.8;
+
 export class Effects {
   private readonly texts: FloatingText[] = [];
   private nextText = 0;
@@ -102,6 +127,11 @@ export class Effects {
   private nextPop = 0;
   private readonly sparks: Phaser.GameObjects.Particles.ParticleEmitter;
   private readonly bubbles: Phaser.GameObjects.Particles.ParticleEmitter;
+  private readonly coins: Phaser.GameObjects.Particles.ParticleEmitter;
+  private readonly rain: Phaser.GameObjects.Particles.ParticleEmitter;
+  private readonly flash: Phaser.GameObjects.Rectangle;
+  private shaking = 0; // strength of the last shake
+  private readonly calm = matchMedia('(prefers-reduced-motion: reduce)');
   private burstSpeed = 200;
   private burstTint = 0xffffff;
 
@@ -116,7 +146,7 @@ export class Effects {
       speed: { onEmit: () => this.burstSpeed * Phaser.Math.FloatBetween(0.35, 1) },
       scale: { start: 1, end: 0 },
       tint: { onEmit: () => this.burstTint },
-      maxAliveParticles: 160,
+      maxAliveParticles: MOST.sparks,
     }).setDepth(51);
 
     this.bubbles = scene.add.particles(0, 0, ATLAS, {
@@ -127,8 +157,30 @@ export class Effects {
       gravityY: -220,
       scale: { min: 0.3, max: 0.9 },
       alpha: { start: 0.9, end: 0 },
-      maxAliveParticles: 80,
+      maxAliveParticles: MOST.bubbles,
     }).setDepth(51);
+
+    const coin = { frame: 'coin', emitting: false, rotate: { min: -180, max: 180 }, scaleX: { start: 0.75, end: 0.35 }, scaleY: 0.7, alpha: { start: 1, end: 0, ease: 'Expo.easeIn' } };
+    this.coins = scene.add.particles(0, 0, ATLAS, {
+      ...coin,
+      lifespan: { min: 800, max: 1300 },
+      angle: { min: -130, max: -50 },
+      speed: { min: 260, max: 620 },
+      gravityY: 1100,
+      maxAliveParticles: MOST.coins - SHOWS.dragon.rain,
+    }).setDepth(52);
+    // Starts at various heights above the screen, so that it falls as a shower and not as a row.
+    this.rain = scene.add.particles(0, 0, ATLAS, {
+      ...coin,
+      x: { min: 20, max: WIDTH - 20 },
+      y: { min: -700, max: -30 },
+      lifespan: { min: 1900, max: 2400 },
+      speedY: { min: 420, max: 560 },
+      gravityY: 260,
+      maxAliveParticles: SHOWS.dragon.rain,
+    }).setDepth(52);
+    // Larger than the screen, so that its edge stays hidden while the camera shakes.
+    this.flash = scene.add.rectangle(WIDTH / 2, HEIGHT / 2, WIDTH + 60, HEIGHT + 60, 0xfff0c0).setDepth(70).setAlpha(0).setVisible(false);
 
     // Ambient bubbles rising from the seabed.
     scene.add.particles(0, 0, ATLAS, {
@@ -160,21 +212,36 @@ export class Effects {
     this.burst(x, y, 5, 180, 0xffffff);
   }
 
-  /** `colour` is the winning seat's. `mine` is false for other seats, whose wins are shown smaller. */
+  /** `colour` is the winning seat's. `mine` is false for other seats, whose wins never shake, flash or throw coins. */
   capture(fish: Fish, win: number, colour: string, mine: boolean): void {
-    const { size: [w], color } = fish.slot.species;
-    const k = w / 160;
+    const { size: [w], color, multiplier } = fish.slot.species;
+    const tier = tierOf(multiplier);
+    const show = SHOWS[mine || tier === 'small' ? tier : 'medium'];
+    const k = show.burst;
     // White silhouette of the fish swelling out, then rings, sparks and bubbles.
     this.pop(fish.frame.name, fish.x, fish.y, 1, 1.35, 0.25, 0xffffff)
       .setTintFill(0xffffff).setRotation(fish.rotation).setFlipY(fish.flipY);
     this.pop('glow', fish.x, fish.y, 0.5 * k, 2.2 * k, 0.35, color);
     this.pop('ring', fish.x, fish.y, 0.2 * k, 1.7 * k, 0.45, color);
-    this.pop('ring', fish.x, fish.y, 0.1 * k, 1.1 * k, 0.6, 0xffffff);
-    this.burst(fish.x, fish.y, Math.round(8 + 14 * k), 200 + 160 * k, color);
-    this.bubbles.explode(Math.round(4 + 7 * k), fish.x, fish.y);
-    this.texts[this.nextText].play(fish.x, fish.y, `+${win}`, Phaser.Math.Clamp(0.7 + 0.35 * k, 0.8, 1.7) * (mine ? 1 : 0.6), colour);
+    if (tier !== 'small') this.pop('ring', fish.x, fish.y, 0.1 * k, 1.1 * k, 0.6, 0xffffff);
+    this.burst(fish.x, fish.y, show.sparks, 50 + 300 * k, color);
+    this.bubbles.explode(show.bubbles, fish.x, fish.y);
+    this.texts[this.nextText].play(fish.x, fish.y, `+${win}`, Phaser.Math.Clamp(0.7 + 0.35 * w / 160, 0.8, 1.7) * (mine ? 1 : 0.6), colour);
     this.nextText = (this.nextText + 1) % this.texts.length;
-    if (mine && isBoss(fish.slot.species)) this.scene.cameras.main.shake(350, 0.008);
+    if (!mine) return;
+    // Explode treats 0 as "the usual number".
+    if (show.coins(multiplier)) this.coins.explode(show.coins(multiplier), fish.x, fish.y);
+    if (show.rain) this.rain.explode(show.rain);
+    if (show.shake) this.shake(...show.shake);
+    if (tier === 'dragon') this.flash.setAlpha(this.calm.matches ? FLASH_ALPHA / 4 : FLASH_ALPHA).setVisible(true);
+  }
+
+  /** A small shake never cuts a bigger one short. None for players who asked their device for less motion. */
+  private shake(ms: number, strength: number): void {
+    const camera = this.scene.cameras.main;
+    if (this.calm.matches || (camera.shakeEffect.isRunning && strength < this.shaking)) return;
+    this.shaking = strength;
+    camera.shake(ms, strength, true);
   }
 
   private burst(x: number, y: number, count: number, speed: number, tint: number): void {
@@ -186,7 +253,8 @@ export class Effects {
   update(dt: number): void {
     for (const p of this.pops) if (p.active) p.step(dt);
     for (const t of this.texts) if (t.active) t.step(dt);
+    if (this.flash.visible) {
+      this.flash.setAlpha(Math.max(0, this.flash.alpha - (FLASH_ALPHA / FLASH_TIME) * dt)).setVisible(this.flash.alpha > 0);
+    }
   }
 }
-
-const isBoss = (s: Species) => s.id === 'dragon';

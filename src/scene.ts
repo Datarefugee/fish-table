@@ -153,10 +153,11 @@ export class GameScene extends Phaser.Scene {
 
   private createInput(): void {
     type Over = Phaser.GameObjects.GameObject[];
+    // Screen positions, not world ones: they are the same here, except that a shaking camera moves the world.
     this.input.on('pointermove', (p: Phaser.Input.Pointer, over: Over) => {
       if (p.isDown ? this.hudPointers.has(p.id) : over.length > 0) this.hoverAngle = null;
       else if (p.isDown || this.gunner.auto) this.aim(p);
-      else this.hoverAngle = aimAngle(p.worldX, p.worldY);
+      else this.hoverAngle = aimAngle(p.x, p.y);
     });
     this.input.on('pointerdown', (p: Phaser.Input.Pointer, over: Over) => {
       if (over.length > 0) {
@@ -171,7 +172,7 @@ export class GameScene extends Phaser.Scene {
 
   private aim(p: Phaser.Input.Pointer): void {
     this.hoverAngle = null;
-    this.gunner.moveCrosshair(p.worldX, p.worldY);
+    this.gunner.moveCrosshair(p.x, p.y);
   }
 
   /** Fires at once, then keeps firing at the tier's cadence while the pointer is down. */
