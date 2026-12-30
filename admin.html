@@ -23,6 +23,15 @@
       #login input { width: 100%; padding: 0 14px; border: 1px solid #7fd0f280; background: #06203f; color: inherit; }
       #login button { background: #ffd45e; color: #06203f; font-weight: 700; }
       [role=alert] { color: #ffb4a8; }
+      #adjust { display: grid; gap: 12px; margin-bottom: 20px; padding: 14px 16px; border: 1px solid #7fd0f240; border-radius: 14px; background: #06203f; }
+      #adjust h2 { margin: 0; font-size: 18px; }
+      #adjust label { display: grid; gap: 6px; }
+      #adjust input { width: 100%; min-height: 44px; padding: 0 14px; border: 1px solid #7fd0f280; border-radius: 10px; background: #020b1c; color: inherit; font: inherit; }
+      #adjust .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+      #adjust button[value=credit] { background: #ffd45e; color: #06203f; font-weight: 700; }
+      #adjust button:disabled { opacity: 0.5; }
+      #adjust [role=status] { color: #e8faff; font-weight: 600; font-variant-numeric: tabular-nums; }
+      #adjust p:empty { display: none; }
       .only { display: flex; align-items: center; gap: 10px; min-height: 44px; }
       .only input { width: 22px; height: 22px; }
       ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
@@ -45,6 +54,15 @@
     </form>
     <main hidden>
       <header><h1>Sessions</h1><button id="logout">Log out</button></header>
+      <form id="adjust" hidden>
+        <h2>Add or take coins</h2>
+        <label>Player <input name="username" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="32" required /></label>
+        <p role="status"></p>
+        <label>Coins <input name="amount" type="number" inputmode="numeric" min="1" max="1000000000" step="1" required /></label>
+        <label>Reason <input name="note" type="text" autocomplete="off" maxlength="200" required /></label>
+        <p role="alert"></p>
+        <div class="buttons"><button value="credit">Add coins</button><button value="debit">Take coins</button></div>
+      </form>
       <p id="summary" role="status"></p>
       <label class="only"><input type="checkbox" id="only" /> Flagged only</label>
       <ul id="list"></ul>

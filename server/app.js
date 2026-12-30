@@ -17,6 +17,9 @@ export const LIMITS = {
 const USERNAME = /^[A-Za-z0-9_-]{3,32}$/;
 const PASSWORD_LENGTH = [8, 200];
 const MAX_KEY_LENGTH = 200;
+/** Largest single credit or debit. Keeps balances far inside the range a number can hold exactly. */
+const MAX_ADJUST = 1_000_000_000;
+const MAX_NOTE_LENGTH = 200;
 const HEALTH_TIMEOUT = 3000; // ms
 const GAME = fileURLToPath(new URL('../dist', import.meta.url));
 
@@ -137,9 +140,36 @@ export function createApp(pool, limits = LIMITS) {
     res.status(status).json(response);
   });
 
-  app.get('/api/admin/report', async (req, res) => {
-    if (!req.player.is_admin) return res.status(403).json({ error: 'not_admin' });
+  // Every /api/admin route is for admins only.
+  app.use('/api/admin', (req, res, next) => (req.player.is_admin ? next() : res.status(403).json({ error: 'not_admin' })));
+
+  app.get('/api/admin/report', async (_req, res) => {
     res.json({ sessions: await sessionReport(pool) });
+  });
+
+  app.get('/api/admin/player', async (req, res) => {
+    const player = await findPlayer(pool, req.query.username);
+    if (!player) return res.status(404).json({ error: 'no_such_player' });
+    res.json({ username: player.username, ...(await getBalance(pool, player.id)) });
+  });
+
+  // Credits (delta above 0) or debits (below 0) a player.
+  app.post('/api/admin/adjust', async (req, res) => {
+    const { username, delta, note } = req.body ?? {};
+    if (!Number.isInteger(delta) || delta === 0 || Math.abs(delta) > MAX_ADJUST) return res.status(400).json({ error: 'invalid_delta' });
+    const reason = typeof note === 'string' ? note.trim() : '';
+    if (!reason || reason.length > MAX_NOTE_LENGTH) return res.status(400).json({ error: 'invalid_note' });
+
+    const { status, response } = await transaction(pool, async (db) => {
+      const player = await findPlayer(db, username);
+      if (!player) return { status: 404, response: { error: 'no_such_player' } };
+      await lockPlayer(db, player.id);
+      const now = await getBalance(db, player.id);
+      if (now.balance + delta < 0) return { status: 409, response: { error: 'insufficient_balance', ...now } };
+      const after = await addToLedger(db, player.id, delta, 'adjust', reason, req.player.id);
+      return { status: 200, response: { username: player.username, ...after } };
+    });
+    res.status(status).json(response);
   });
 
   app.use('/api', (_req, res) => res.status(404).json({ error: 'not_found' }));
@@ -156,6 +186,12 @@ export function createApp(pool, limits = LIMITS) {
   });
 
   return app;
+}
+
+async function findPlayer(db, username) {
+  if (typeof username !== 'string') return undefined;
+  const { rows } = await db.query('SELECT id, username FROM players WHERE lower(username) = lower($1)', [username.trim()]);
+  return rows[0];
 }
 
 /** One request at a time per player, so the checks that follow cannot race. */

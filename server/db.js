@@ -55,11 +55,11 @@ export async function getBalance(db, playerId) {
 }
 
 /** Adds one ledger row and returns the balance after it, which a trigger computes (see schema.sql). */
-export async function addToLedger(db, playerId, delta, kind, note) {
+export async function addToLedger(db, playerId, delta, kind, note, adminId = null) {
   const { rows } = await db.query(
-    `INSERT INTO ledger (player_id, delta, kind, note) VALUES ($1, $2, $3, $4)
+    `INSERT INTO ledger (player_id, delta, kind, note, admin_id) VALUES ($1, $2, $3, $4, $5)
      RETURNING id AS ledger_id, balance_after AS balance`,
-    [playerId, delta, kind, note],
+    [playerId, delta, kind, note, adminId],
   );
   return rows[0];
 }

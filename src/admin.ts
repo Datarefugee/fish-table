@@ -1,4 +1,4 @@
-import { api, ApiError } from './api';
+import { api, ApiError, Balance } from './api';
 import { signIn, signOut } from './login';
 
 interface Session {
@@ -42,11 +42,74 @@ function card(s: Session): HTMLElement {
   return li;
 }
 
+const MESSAGES: Record<string, string> = {
+  no_such_player: 'No player has that name.',
+  invalid_delta: 'Enter a whole number of coins, from 1 to 1,000,000,000.',
+  invalid_note: 'Enter a reason, up to 200 characters.',
+  not_admin: 'This account is not an admin.',
+};
+
+/** The credit and debit form. The balance shown is always one the server sent. */
+function setUpAdjust(): void {
+  const form = $<HTMLFormElement>('#adjust');
+  const { username, amount, note } = Object.fromEntries(
+    ['username', 'amount', 'note'].map((name) => [name, form.elements.namedItem(name) as HTMLInputElement]));
+  const status = form.querySelector<HTMLElement>('[role=status]')!;
+  const alert = form.querySelector<HTMLElement>('[role=alert]')!;
+  const holds = (name: string, { balance }: Balance) => `${name} has ${balance.toLocaleString()} coins`;
+  let lookups = 0;
+
+  const look = async () => {
+    const name = username.value.trim();
+    const mine = ++lookups; // a slow answer about an earlier name is dropped
+    status.textContent = alert.textContent = '';
+    if (!name) return;
+    try {
+      const player = await api<Balance & { username: string }>(`admin/player?username=${encodeURIComponent(name)}`);
+      if (mine === lookups) status.textContent = holds(player.username, player);
+    } catch (err) {
+      if (mine === lookups) alert.textContent = err instanceof ApiError ? MESSAGES[err.code] ?? 'Something went wrong.' : "Can't reach the server.";
+    }
+  };
+  username.addEventListener('change', () => void look());
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const debit = (event.submitter as HTMLButtonElement | null)?.value === 'debit';
+    const delta = amount.valueAsNumber * (debit ? -1 : 1);
+    const name = username.value.trim();
+    const buttons = form.querySelectorAll('button');
+    buttons.forEach((b) => { b.disabled = true; });
+    lookups++;
+    alert.textContent = '';
+    try {
+      const after = await api<Balance & { username: string }>('admin/adjust', { username: name, delta, note: note.value });
+      status.textContent = `${debit ? 'Took' : 'Added'} ${Math.abs(delta).toLocaleString()}. ${holds(after.username, after)}`;
+      amount.value = note.value = '';
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'insufficient_balance') {
+        status.textContent = holds(name, err.body as Balance);
+        alert.textContent = 'That is more than the player has. Nothing was taken.';
+      } else if (err instanceof ApiError) {
+        alert.textContent = MESSAGES[err.code] ?? 'Something went wrong. Nothing was changed.';
+      } else {
+        // The answer was lost, so it may have gone through: a blind retry could pay twice.
+        status.textContent = '';
+        alert.textContent = 'No answer from the server. It may have gone through: reload and check the balance before trying again.';
+      }
+    } finally {
+      buttons.forEach((b) => { b.disabled = false; });
+    }
+  });
+  form.hidden = false;
+}
+
 await signIn();
 $('main').hidden = false;
 $('#logout').addEventListener('click', () => void signOut());
 try {
   const { sessions } = await api<{ sessions: Session[] }>('admin/report');
+  setUpAdjust();
   const only = $<HTMLInputElement>('#only');
   const show = () => {
     const shown = only.checked ? sessions.filter((s) => s.flag) : sessions;

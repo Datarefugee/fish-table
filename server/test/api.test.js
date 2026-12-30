@@ -114,8 +114,8 @@ test('same new username requested at once creates one player', async () => {
 
 test('every game route requires a session', async () => {
   for (const token of [undefined, 'bad']) {
-    for (const path of ['/api/me', '/api/admin/report']) assert.equal((await call('GET', path, undefined, { token })).status, 401);
-    for (const path of ['/api/shot', '/api/logout']) assert.equal((await post(path, {}, { token, key: 'k' })).status, 401);
+    for (const path of ['/api/me', '/api/admin/report', '/api/admin/player']) assert.equal((await call('GET', path, undefined, { token })).status, 401);
+    for (const path of ['/api/shot', '/api/logout', '/api/admin/adjust']) assert.equal((await post(path, {}, { token, key: 'k' })).status, 401);
   }
 });
 
@@ -437,4 +437,42 @@ test('backup: once a day, nothing stored on failure, and it restores', async () 
     await pool.query(`DROP DATABASE ${name}`);
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('admin credit and debit', async () => {
+  const [admin, p] = [await newPlayer(), await newPlayer(100)];
+  const adjust = (body, token = admin.token) => post('/api/admin/adjust', body, { token });
+  const look = (name, token = admin.token) => call('GET', `/api/admin/player?username=${encodeURIComponent(name)}`, undefined, { token });
+  const good = { username: p.username, delta: 50, note: 'prize' };
+  assert.deepEqual([(await adjust(good)).status, (await look(p.username)).status], [403, 403]);
+  await pool.query('UPDATE players SET is_admin = true WHERE id = $1', [admin.id]);
+  assert.equal((await adjust(good, p.token)).status, 403); // a player cannot pay themselves
+
+  const credit = await adjust({ ...good, username: ` ${p.username.toUpperCase()} `, note: '  prize ' });
+  assert.deepEqual([credit.status, credit.body.username, credit.body.balance], [200, p.username, 150]);
+  assert.equal((await adjust({ ...good, delta: -30, note: 'mistake' })).body.balance, 120);
+  assert.deepEqual([(await look(p.username)).body.balance, await balance(p)], [120, 120]);
+  const { rows } = await pool.query('SELECT delta, kind, note, admin_id FROM ledger WHERE player_id = $1 AND admin_id IS NOT NULL ORDER BY id', [p.id]);
+  assert.deepEqual(rows, [
+    { delta: 50, kind: 'adjust', note: 'prize', admin_id: admin.id },
+    { delta: -30, kind: 'adjust', note: 'mistake', admin_id: admin.id },
+  ]);
+
+  const before = await count('ledger', p.id);
+  const over = await adjust({ ...good, delta: -121 });
+  assert.deepEqual([over.status, over.body.error, over.body.balance], [409, 'insufficient_balance', 120]);
+  for (const delta of [0, 1.5, '5', null, undefined, [5], 1e9 + 1, -1e300]) assert.equal((await adjust({ ...good, delta })).body.error, 'invalid_delta');
+  for (const note of [undefined, null, '', '   ', 5, 'x'.repeat(201)]) assert.equal((await adjust({ ...good, note })).body.error, 'invalid_note');
+  for (const username of ['nobody_here', '', undefined, 5, [p.username]]) assert.equal((await adjust({ ...good, username })).status, 404);
+  assert.equal((await look('nobody_here')).status, 404);
+  assert.equal(await count('ledger', p.id), before);
+
+  // Debits and shots at the same moment cannot overspend.
+  const all = await Promise.all([
+    ...Array.from({ length: 10 }, () => adjust({ ...good, delta: -20 })),
+    ...Array.from({ length: 10 }, () => shoot(p, 20)),
+  ]);
+  assert.equal(all.filter((r) => r.status === 200).length, 6);
+  assert.equal(all.filter((r) => r.status === 500).length, 0);
+  assert.equal(await balance(p), 0);
 });
