@@ -7,7 +7,12 @@ export const BET_STEPS = shared('bet-steps.json');
 export const MULTIPLIERS = shared('multipliers.json');
 /** Daily coins: how many, for balances under what, and the hours between them. */
 export const DAILY = shared('daily.json');
-export const CALIBRATION = shared('calibration.json').steps;
-/** Capture chance per roll, [bet step][species]. Sent to the game when a session starts. */
-export const CHANCES = CALIBRATION.map((s) => s.chances);
+const { tables, typicalBots } = shared('calibration.json');
+const atTable = (bots) => tables.find((t) => t.bots === bots).steps;
+/** At the usual table. Which one each shot was fired at is not stored. */
+export const CALIBRATION = atTable(typicalBots);
+/** Capture chance per roll, [bots at the table, 0 to 4][bet step][species]. Sent to the game when a session starts. */
+export const ODDS = [0, 1, 2, 3, 4].map((bots) => atTable(bots).map((s) => s.chances));
+/** For pages opened before there were bots, which read this instead of ODDS. */
+export const CHANCES = ODDS[0];
 export const RTP = 0.95;

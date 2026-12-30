@@ -16,7 +16,7 @@ import { cleanup } from '../cleanup.js';
 import { addToLedger, applySchema, createPool, transaction } from '../db.js';
 import { ipKey } from '../rate-limit.js';
 import { sessionReport } from '../report.js';
-import { BET_STEPS, CHANCES, DAILY, MULTIPLIERS } from '../rules.js';
+import { BET_STEPS, CHANCES, DAILY, MULTIPLIERS, ODDS } from '../rules.js';
 
 if (!process.env.TEST_DATABASE_URL) throw new Error('Set TEST_DATABASE_URL to a throwaway database');
 
@@ -143,9 +143,12 @@ test('signup, login and me all serve the calibrated capture chances', async () =
   const p = await newPlayer();
   const login = await post('/api/login', { username: p.username, password: PASSWORD });
   const me = await call('GET', '/api/me', undefined, { token: p.token });
-  for (const r of [login, me]) assert.deepEqual(r.body.chances, CHANCES);
+  for (const r of [login, me]) assert.deepEqual([r.body.odds, r.body.chances], [ODDS, CHANCES]);
+  assert.deepEqual([ODDS.length, ODDS[0]], [5, CHANCES]);
+  // Every bot takes fish the player has shot at, so the odds must rise to make up for it.
+  for (let n = 1; n < 5; n++) assert.ok(ODDS[n].every((step, i) => step.every((c, s) => c > ODDS[n - 1][i][s])), `${n} bots`);
   assert.deepEqual([CHANCES.length, ...CHANCES.map((c) => c.length)], [5, 6, 6, 6, 6, 6]);
-  assert.ok(CHANCES.flat().every((c) => c > 0 && c <= 1));
+  assert.ok(ODDS.flat(2).every((c) => c > 0 && c <= 1));
 });
 
 test('insufficient balance is refused, and stays refused for that key', async () => {

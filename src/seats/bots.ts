@@ -112,7 +112,6 @@ export class BotDirector {
   constructor(
     private readonly world: World,
     private readonly seats: readonly number[],
-    private readonly chances: readonly (readonly number[])[],
     private readonly rng: Rng = Math.random,
     private readonly events: BotEvents = {},
     private readonly reserved = '',
@@ -144,6 +143,7 @@ export class BotDirector {
     const bot = this.bots.get(seatId);
     if (!bot) return;
     this.bots.delete(seatId);
+    this.world.bots = this.bots.size;
     this.world.clearSeat(seatId);
     this.events.left?.(bot.seat);
     if (this.full) this.welcome(seatId);
@@ -227,6 +227,7 @@ export class BotDirector {
       prefers: free(PREFERENCES, others.map((o) => o.prefers)),
     }, Math.round(between(rng, [400, 6000])), rng);
     this.bots.set(id, bot);
+    this.world.bots = this.bots.size;
     return bot;
   }
 
@@ -296,7 +297,7 @@ export class BotDirector {
     if (!fish.length) return null;
     if (profile.prefers === 'random') return pick(this.rng, fish);
     const near = (f: FishState) => -Math.hypot(f.x - mount.x, f.y - mount.y);
-    const chance = this.chances[profile.tier];
+    const chance = this.world.chances[profile.tier];
     const score: Record<Exclude<Preference, 'random'>, (f: FishState) => number> = {
       nearest: () => 0,
       biggest: (f) => f.index,

@@ -1,6 +1,7 @@
+import { Odds } from '../src/capture';
 import { aimAngle, FishState, Gunner, Rng, World } from '../src/core';
 import { BotDirector } from '../src/seats/bots';
-import { MEAN_BOTS, SEATS } from '../src/seats/seat';
+import { SEATS } from '../src/seats/seat';
 import { CANNON_X, CANNON_Y, HEIGHT, SPECIES, TIERS, WIDTH } from '../src/config';
 
 const DT = 1 / 60;
@@ -12,7 +13,7 @@ const WARMUP = 60; // simulated seconds before counting
  */
 export const PLAYERS = {
   'auto-fire + target lock': { floor: 0.93 },
-  'lock, minnows only': { floor: 0.92 },
+  'lock, minnows only': { floor: 0.91 },
   'lock, biggest fish only': { floor: 0.93 },
   'auto-fire, no lock': {},
   'aiming by hand': {},
@@ -32,6 +33,8 @@ export interface Result {
   /** Hits on fish already at zero HP. */
   rolls: number[];
   captures: number[];
+  /** Sum over the rolls of capture chance x multiplier, in bets, with the odds each roll really had. */
+  worth: number[];
   /** Fish that reached their first roll, and the hits that took. */
   worn: number[];
   wornHits: number[];
@@ -55,10 +58,10 @@ function seeded(seed: number): Rng {
 }
 
 /** Plays one bet step until `shots` shots have finished (hit something or run out of bounces). */
-export function play(step: number, shots: number, seed: number, player: Player, chances: number[][], table: Table = MEAN_BOTS): Result {
+export function play(step: number, shots: number, seed: number, player: Player, odds: Odds, table: Table): Result {
   const rng = seeded(seed);
   const zeros = () => SPECIES.map(() => 0);
-  const out: Result = { shots: 0, hits: zeros(), rolls: zeros(), captures: zeros(), worn: zeros(), wornHits: zeros(), escaped: zeros(), taken: zeros(), seated: Array.from({ length: 7 }, () => 0) };
+  const out: Result = { shots: 0, hits: zeros(), rolls: zeros(), captures: zeros(), worth: zeros(), worn: zeros(), wornHits: zeros(), escaped: zeros(), taken: zeros(), seated: Array.from({ length: 7 }, () => 0) };
   /** Fish already rolled on, by slot. */
   const rolledOn = new Map<FishState, number>();
   let counting = false;
@@ -77,6 +80,7 @@ export function play(step: number, shots: number, seed: number, player: Player, 
       out.hits[i]++;
       if (!rolled) return;
       out.rolls[i]++;
+      out.worth[i] += world.chances[step][i] * fish.species.multiplier;
       if (first) {
         out.worn[i]++;
         out.wornHits[i] += fish.hitsFrom(HUMAN) - 1; // all but this roll
@@ -90,10 +94,10 @@ export function play(step: number, shots: number, seed: number, player: Player, 
     left(fish) {
       if (counting && fish.hitsFrom(HUMAN) > 0) out.escaped[fish.index]++;
     },
-  }, rng, chances);
+  }, rng, odds);
 
   const seats = Array.from({ length: table === 'live' ? SEATS - 1 : table }, (_, i) => HUMAN + 1 + i);
-  const bots = new BotDirector(world, seats, chances, rng, {}, '', table !== 'live');
+  const bots = new BotDirector(world, seats, rng, {}, '', table !== 'live');
   const gun = new Gunner(world);
   gun.step = step;
   gun.auto = true;

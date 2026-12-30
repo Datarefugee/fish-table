@@ -31,5 +31,12 @@ export function captureChances(norm: number): number[] {
   });
 }
 
-/** CAPTURE_CHANCES[betStep][speciesIndex]. Regenerate with `npm run calibrate`. */
-export const CAPTURE_CHANCES: readonly number[][] = calibration.steps.map((s) => s.chances);
+/** Capture chances for each number of bots at the table: ODDS[bots][betStep][speciesIndex]. */
+export type Odds = readonly (readonly (readonly number[])[])[];
+
+/** What the simulator found, by number of bots at the table. Regenerate with `npm run calibrate`. */
+export const CALIBRATIONS: readonly Calibration[][] = calibration.tables.reduce<Calibration[][]>((all, t) => {
+  all[t.bots] = t.steps;
+  return all;
+}, []);
+export const ODDS: Odds = CALIBRATIONS.map((steps) => steps.map((s) => s.chances));

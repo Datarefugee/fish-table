@@ -1,4 +1,4 @@
-import calibration from './calibration.json';
+import { CALIBRATIONS } from './capture';
 import { BET_STEPS } from './config';
 
 const LOG_INTERVAL = 60; // seconds
@@ -15,10 +15,13 @@ const MIN_SHOTS = 500;
 export class HitRateMonitor {
   private readonly shots = BET_STEPS.map(() => 0);
   private readonly hits = BET_STEPS.map(() => 0);
+  /** Hits the calibration would expect from the same shots, given the bots at the table each time. */
+  private readonly expected = BET_STEPS.map(() => 0);
   private elapsed = 0;
 
-  record(step: number, hit: boolean): void {
+  record(step: number, hit: boolean, bots: number): void {
     this.shots[step]++;
+    this.expected[step] += CALIBRATIONS[bots][step].hitRate;
     if (hit) this.hits[step]++;
   }
 
@@ -41,13 +44,13 @@ export class HitRateMonitor {
 
   private drifted(step: number): boolean {
     const n = this.shots[step];
-    return n >= MIN_SHOTS && Math.abs(this.hits[step] / n - calibration.steps[step].hitRate) > MAX_DRIFT;
+    return n >= MIN_SHOTS && Math.abs(this.hits[step] - this.expected[step]) / n > MAX_DRIFT;
   }
 
   private describe(step: number): string {
     const n = this.shots[step];
     const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
     const live = n ? pct(this.hits[step] / n) : '-';
-    return `cost per shot ${BET_STEPS[step]}: live ${live}, calibrated ${pct(calibration.steps[step].hitRate)}, ${this.hits[step]}/${n} shots`;
+    return `cost per shot ${BET_STEPS[step]}: live ${live}, calibrated ${n ? pct(this.expected[step] / n) : '-'}, ${this.hits[step]}/${n} shots`;
   }
 }

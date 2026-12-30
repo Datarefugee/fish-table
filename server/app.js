@@ -6,7 +6,7 @@ import { addToLedger, createSession, getBalance, hashToken, RETENTION, transacti
 import { checkPassword, hashPassword } from './password.js';
 import { ipKey, rateLimit } from './rate-limit.js';
 import { sessionReport } from './report.js';
-import { BET_STEPS, CHANCES, DAILY, MULTIPLIERS } from './rules.js';
+import { BET_STEPS, CHANCES, DAILY, MULTIPLIERS, ODDS } from './rules.js';
 
 export const STARTING_COINS = 500;
 /** A little over the minute between the game's requests. */
@@ -81,7 +81,7 @@ export function createApp(pool, limits = LIMITS) {
       const player = await createPlayer(db, input.username, hash);
       if (!player) return;
       const { id, ...account } = player;
-      return { token: await createSession(db, id), ...account, ...(await dailyWait(db, id)), chances: CHANCES };
+      return { token: await createSession(db, id), ...account, ...(await dailyWait(db, id)), chances: CHANCES, odds: ODDS };
     });
     if (!created) return res.status(409).json({ error: 'username_taken' });
     res.status(201).json(created);
@@ -98,7 +98,7 @@ export function createApp(pool, limits = LIMITS) {
       return res.status(401).json({ error: 'wrong_username_or_password' });
     }
     const token = await createSession(pool, player.id);
-    res.json({ token, username: player.username, ...(await getBalance(pool, player.id)), ...(await dailyWait(pool, player.id)), chances: CHANCES });
+    res.json({ token, username: player.username, ...(await getBalance(pool, player.id)), ...(await dailyWait(pool, player.id)), chances: CHANCES, odds: ODDS });
   });
 
   // Every /api route below this line needs a session.
@@ -119,7 +119,7 @@ export function createApp(pool, limits = LIMITS) {
 
   app.get('/api/me', async (req, res) => {
     const { id, username } = req.player;
-    res.json({ username, ...(await getBalance(pool, id)), ...(await dailyWait(pool, id)), chances: CHANCES });
+    res.json({ username, ...(await getBalance(pool, id)), ...(await dailyWait(pool, id)), chances: CHANCES, odds: ODDS });
   });
 
   // Players with the game open: it asks once a minute, and every request marks the session as seen.

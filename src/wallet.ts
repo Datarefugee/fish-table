@@ -24,8 +24,8 @@ export interface Ticket {
 export class Wallet {
   shotsFired = 0;
   readonly username: string;
-  /** Capture chances for this session, from the server. */
-  readonly chances: number[][];
+  /** Capture chances by number of bots at the table, from the server. */
+  readonly odds: number[][][];
   /** False while requests are failing and being retried. */
   online = true;
   /** Counts the times the display had to be corrected. The HUD flashes when it changes. */
@@ -46,7 +46,7 @@ export class Wallet {
 
   constructor(account: Account, private readonly signedOut: () => void) {
     this.username = account.username;
-    this.chances = account.chances;
+    this.odds = account.odds;
     this.latest = account;
     this.settled = account.balance;
     this.waitForDaily(account);

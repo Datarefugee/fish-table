@@ -2,7 +2,7 @@
  * The game's rules, with no rendering and no Phaser. The browser game and the
  * RTP simulator both run exactly this code.
  */
-import { CAPTURE_CHANCES } from './capture';
+import { Odds, ODDS } from './capture';
 import {
   CANNON_X, CANNON_Y, FISH_POOL, HEIGHT, pickSpecies, PROJECTILE_POOL,
   SPECIES, Species, TARGET_FISH, TIERS, WIDTH,
@@ -255,11 +255,13 @@ export interface WorldEvents {
 export class World {
   readonly fish = Array.from({ length: FISH_POOL }, () => new FishState());
   readonly shots = Array.from({ length: PROJECTILE_POOL }, () => new ShotState());
+  /** Bots at the table now. Each roll uses the odds for this number, so that the bots do not change the player's return. */
+  bots = 0;
 
   constructor(
     private readonly events: WorldEvents,
     private readonly rng: Rng = Math.random,
-    private readonly chances: readonly (readonly number[])[] = CAPTURE_CHANCES,
+    private readonly odds: Odds = ODDS,
   ) {
     this.stock();
   }
@@ -267,6 +269,11 @@ export class World {
   /** Spawns until the target population is swimming. */
   private stock(): void {
     for (let n = this.fish.filter((f) => f.active).length; n < TARGET_FISH; n++) this.spawn();
+  }
+
+  /** Capture chance per roll right now, [bet step][species]. */
+  get chances(): readonly (readonly number[])[] {
+    return this.odds[this.bots];
   }
 
   spawn(species: Species = pickSpecies(this.rng())): FishState | undefined {

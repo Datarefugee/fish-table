@@ -12,8 +12,8 @@ export interface DailyWait {
 }
 export interface Account extends Balance, DailyWait {
   username: string;
-  /** Capture chance per roll, [bet step][species]. */
-  chances: number[][];
+  /** Capture chance per roll, [bots at the table][bet step][species]. */
+  odds: number[][][];
 }
 
 /** The server answered with an error. Anything else thrown here means it could not be reached. */

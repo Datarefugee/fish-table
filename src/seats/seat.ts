@@ -12,8 +12,6 @@ export interface Seat {
 export const css = (colour: number) => `#${colour.toString(16).padStart(6, '0')}`;
 
 export const SEATS = 5;
-/** Bots at the table on average, and the number the capture odds are calibrated with. */
-export const MEAN_BOTS = 3;
 export const PLAYER_COLOUR = 0xffd45e;
 
 /** Where a bot's cannon stands: on a side wall, clear of the player's cannon and controls. */

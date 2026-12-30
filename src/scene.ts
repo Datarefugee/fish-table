@@ -73,10 +73,10 @@ export class GameScene extends Phaser.Scene {
           this.bots.resolve(shot, null, false);
           return;
         }
-        this.hitRate.record(shot.step, false);
+        this.hitRate.record(shot.step, false, this.world.bots);
         this.wallet.resolve(this.tickets.get(shot)!, null, false);
       },
-    }, Math.random, this.wallet.chances);
+    }, Math.random, this.wallet.odds);
     this.gunner = new Gunner(this.world);
 
     this.background = new Background(this);
@@ -107,7 +107,7 @@ export class GameScene extends Phaser.Scene {
   private createBots(): void {
     const empty = Array.from({ length: SEATS }, (_, id) => id).filter((id) => id !== this.me.id);
     empty.forEach((id, i) => this.sideCannons.set(id, new SideCannon(this, mounts(WIDTH)[i])));
-    this.bots = new BotDirector(this.world, empty, this.wallet.chances, Math.random, {
+    this.bots = new BotDirector(this.world, empty, Math.random, {
       joined: (seat) => {
         this.sideCannons.get(seat.id)!.seat(seat);
         this.feed.add(`${seat.name} joined`, seat.colour);
@@ -185,7 +185,7 @@ export class GameScene extends Phaser.Scene {
     const mine = shot.seatId === this.me.id;
     let seat = this.me, win: number;
     if (mine) {
-      this.hitRate.record(shot.step, true);
+      this.hitRate.record(shot.step, true, this.world.bots);
       this.effects.hit(shot.x, shot.y);
       win = this.wallet.resolve(this.tickets.get(shot)!, fish.species, captured);
     } else {
