@@ -1,30 +1,47 @@
+import { readFileSync } from 'node:fs';
 import express from 'express';
-import { createSession, getBalance, hashToken, transaction } from './db.js';
+import { createSession, getBalance, hashToken, RETENTION, transaction } from './db.js';
+import { ipKey, rateLimit } from './rate-limit.js';
+
+/** Allowed bets, shared with the game. One coin is one cent. */
+export const BET_STEPS = JSON.parse(readFileSync(new URL('../src/bet-steps.json', import.meta.url), 'utf8'));
+
+export const LIMITS = {
+  shot: { limit: 40, windowMs: 1000 }, // per player
+  session: { limit: 5, windowMs: 60_000 }, // per IP
+};
 
 const USERNAME = /^[A-Za-z0-9_-]{3,32}$/;
 const MAX_KEY_LENGTH = 200;
 
 const bearer = (req) => /^Bearer (\S+)$/i.exec(req.get('Authorization') ?? '')?.[1];
 
-export function createApp(pool) {
+export function createApp(pool, limits = LIMITS) {
   const app = express();
   app.disable('x-powered-by');
+  // Number of reverse proxies in front of the server. Must be right, or every
+  // player shares the proxy's IP (too low) or can fake their own (too high).
+  app.set('trust proxy', Number(process.env.TRUST_PROXY ?? 0));
+
+  const shotLimit = rateLimit({ ...limits.shot, key: (req) => req.player.id });
+  const sessionLimit = rateLimit({ ...limits.session, key: (req) => ipKey(req.ip) });
+
   app.use(express.json({ limit: '10kb' }));
 
-  /** Looks up a token's player and marks the session as seen. */
+  /** Looks up an unexpired token's player and marks the session as seen. */
   async function findPlayer(token) {
     const { rows } = await pool.query(
       `UPDATE sessions s SET last_seen = now() FROM players p
-       WHERE s.token = $1 AND p.id = s.player_id
+       WHERE s.token = $1 AND p.id = s.player_id AND s.last_seen > now() - $2::interval
        RETURNING p.id, p.username`,
-      [hashToken(token)],
+      [hashToken(token), RETENTION],
     );
     return rows[0];
   }
 
   // With a token: resumes that player. Without: creates `username`.
   // A username alone never resumes, or anyone who knew it could take the account.
-  app.post('/api/session', async (req, res) => {
+  app.post('/api/session', sessionLimit, async (req, res) => {
     const username = req.body?.username;
     const token = bearer(req);
 
@@ -59,13 +76,15 @@ export function createApp(pool) {
     next();
   });
 
-  app.post('/api/shot', async (req, res) => {
+  app.post('/api/shot', shotLimit, async (req, res) => {
     const bet = req.body?.bet_cents;
-    if (!Number.isSafeInteger(bet) || bet <= 0) return res.status(400).json({ error: 'invalid_bet_cents' });
+    // Strict match: only the exact numbers in BET_STEPS. The step is ours, never the client's.
+    const step = BET_STEPS.indexOf(bet);
+    if (step < 0) return res.status(400).json({ error: 'invalid_bet_cents' });
     const key = req.get('Idempotency-Key');
     if (!key || key.length > MAX_KEY_LENGTH) return res.status(400).json({ error: 'invalid_idempotency_key' });
 
-    const { status, response } = await transaction(pool, (db) => shoot(db, req.player.id, key, bet));
+    const { status, response } = await transaction(pool, (db) => shoot(db, req.player.id, key, bet, step));
     res.status(status).json(response);
   });
 
@@ -83,7 +102,7 @@ export function createApp(pool) {
 }
 
 /** Runs inside a transaction. Refusals are remembered too, so a retry can never turn into a late charge. */
-async function shoot(db, playerId, key, bet) {
+async function shoot(db, playerId, key, bet, step) {
   // One shot at a time per player: the duplicate and balance checks below cannot race.
   await db.query('SELECT 1 FROM players WHERE id = $1 FOR UPDATE', [playerId]);
 
@@ -112,7 +131,7 @@ async function shoot(db, playerId, key, bet) {
       [playerId, -bet, `shot ${shot.id}`],
     );
     status = 200;
-    response = { shot_id: shot.id, balance_cents: entry.balance_after_cents };
+    response = { shot_id: shot.id, bet_step: step, balance_cents: entry.balance_after_cents };
   }
   await db.query(
     'INSERT INTO shot_requests (player_id, key, bet_cents, status, response) VALUES ($1, $2, $3, $4, $5)',

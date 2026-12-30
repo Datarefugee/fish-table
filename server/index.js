@@ -1,4 +1,5 @@
 import { createApp } from './app.js';
+import { startDailyCleanup } from './cleanup.js';
 import { applySchema, createPool } from './db.js';
 
 const port = Number(process.env.PORT ?? 3000);
@@ -7,6 +8,7 @@ const host = process.env.HOST ?? '127.0.0.1';
 
 const pool = createPool();
 await applySchema(pool);
+const stopCleanup = startDailyCleanup(pool);
 
 const server = createApp(pool).listen(port, host, (err) => {
   if (err) throw err;
@@ -14,5 +16,8 @@ const server = createApp(pool).listen(port, host, (err) => {
 });
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.once(signal, () => server.close(() => pool.end()));
+  process.once(signal, () => {
+    stopCleanup();
+    server.close(() => pool.end());
+  });
 }

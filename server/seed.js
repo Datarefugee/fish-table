@@ -17,7 +17,7 @@ try {
     const delta = BALANCE - (await getBalance(db, player.id));
     if (delta !== 0) {
       await db.query(
-        "INSERT INTO ledger (player_id, delta_cents, kind, note) VALUES ($1, $2, 'seed', 'test balance')",
+        "INSERT INTO ledger (player_id, delta_cents, kind, note) VALUES ($1, $2, 'adjust', 'seed: test balance')",
         [player.id, delta],
       );
     }

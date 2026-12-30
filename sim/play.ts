@@ -55,7 +55,6 @@ export function play(step: number, shots: number, seed: number, player: Player, 
   for (let frame = 0; out.shots < shots; frame++) {
     counting = frame * DT >= WARMUP;
     // Same order as GameScene.update().
-    world.testAllPairs();
     world.update(DT);
     steer();
     if (gun.update(DT) && world.fire(step, gun.angle)) gun.fired();

@@ -188,6 +188,9 @@ export class ShotState {
     const a = fish.species.hit[0] + r, b = fish.species.hit[1] + r;
     const ox = this.fromX - fish.x, oy = this.fromY - fish.y;
     const mx = this.x - this.fromX, my = this.y - this.fromY;
+    // Out of reach whichever way the fish is turned (a is the longer half-axis).
+    const reach = a + Math.abs(mx) + Math.abs(my);
+    if (ox * ox + oy * oy > reach * reach) return;
     const cos = Math.cos(fish.angle), sin = Math.sin(fish.angle);
     // Into fish space, scaled so the ellipse becomes a unit circle.
     const ax = (ox * cos + oy * sin) / a, ay = (oy * cos - ox * sin) / b;
@@ -242,11 +245,11 @@ export class World {
     return shot !== undefined;
   }
 
-  /**
-   * One frame. Before calling it, pass every shot/fish pair that might touch to
-   * `shot.contact(fish)`: arcade overlap does that in the game, testAllPairs() in the simulator.
-   */
+  /** One frame: collisions for the last movement, then spawning, then movement. */
   update(dt: number): void {
+    for (const shot of this.shots) {
+      if (shot.active) for (const fish of this.fish) if (fish.active) shot.contact(fish);
+    }
     for (const shot of this.shots) {
       if (!shot.active) continue;
       const fish = shot.target;
@@ -269,18 +272,6 @@ export class World {
       if (!s.active) continue;
       s.advance(dt);
       if (!s.active) this.events.miss?.(s);
-    }
-  }
-
-  testAllPairs(): void {
-    for (const s of this.shots) {
-      if (!s.active) continue;
-      for (const f of this.fish) {
-        if (!f.active) continue;
-        const reach = f.species.size[0] / 2 + 50;
-        const dx = f.x - s.x, dy = f.y - s.y;
-        if (dx * dx + dy * dy < reach * reach) s.contact(f);
-      }
     }
   }
 }

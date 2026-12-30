@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { HEIGHT, WIDTH } from './config';
 import { Gunner } from './core';
+import { HitRateMonitor } from './hitrate';
 import { ATLAS } from './textures';
 import { Wallet } from './wallet';
 
@@ -27,6 +28,7 @@ export class Hud {
   private readonly warning: Phaser.GameObjects.Image;
   private readonly auto: Phaser.GameObjects.Image;
   private readonly lock: Phaser.GameObjects.Image;
+  private debug?: Phaser.GameObjects.Text;
   private pulse = 0;
 
   constructor(
@@ -34,12 +36,13 @@ export class Hud {
     private readonly wallet: Wallet,
     private readonly gunner: Gunner,
     actions: HudActions,
+    private readonly hitRate?: HitRateMonitor,
   ) {
     scene.add.graphics().setDepth(60)
-      .fillStyle(0x03142b, 0.6).fillRoundedRect(20, 20, 250, 60, 30).fillRoundedRect(WIDTH - 220, 20, 200, 60, 30)
-      .lineStyle(2, 0x7fd0f2, 0.45).strokeRoundedRect(20, 20, 250, 60, 30).strokeRoundedRect(WIDTH - 220, 20, 200, 60, 30);
+      .fillStyle(0x03142b, 0.6).fillRoundedRect(20, 20, 250, 60, 30).fillRoundedRect(WIDTH - 270, 20, 250, 60, 30)
+      .lineStyle(2, 0x7fd0f2, 0.45).strokeRoundedRect(20, 20, 250, 60, 30).strokeRoundedRect(WIDTH - 270, 20, 250, 60, 30);
     scene.add.image(52, 50, ATLAS, 'coin').setDepth(61);
-    this.label(WIDTH - 198, 50, 'SHOTS', 20, '#8fc9e6').setOrigin(0, 0.5);
+    this.label(WIDTH - 248, 50, 'SHOTS', 20, '#8fc9e6').setOrigin(0, 0.5);
     this.balance = this.label(250, 50, '', 32, '#fff3cf').setOrigin(1, 0.5);
     this.shots = this.label(WIDTH - 42, 50, '', 28, '#e8faff').setOrigin(1, 0.5);
 
@@ -65,6 +68,7 @@ export class Hud {
     };
     this.auto = toggle(WIDTH - 150, 'AUTO', () => { gunner.auto = !gunner.auto; });
     this.lock = toggle(WIDTH - 52, 'LOCK', () => { gunner.lock = !gunner.lock; });
+    if (hitRate) this.debug = this.label(24, 96, '', 20, '#c8ffd8').setOrigin(0, 0).setAlign('left');
     this.update(0);
   }
 
@@ -78,6 +82,7 @@ export class Hud {
 
   update(dt: number): void {
     const { wallet } = this;
+    if (this.hitRate) this.debug?.setText(this.hitRate.summary());
     // setText() is a no-op when the string is unchanged.
     this.balance.setText(format(wallet.balance));
     this.shots.setText(format(wallet.shotsFired));

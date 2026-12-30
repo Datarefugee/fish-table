@@ -2,6 +2,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
 
+/** A session expires after this long unused; shot_requests are kept this long. */
+export const RETENTION = '30 days';
+
 // Postgres bigint arrives as a string. Convert it, but never lose a cent silently.
 pg.types.setTypeParser(pg.types.builtins.INT8, (text) => {
   const value = Number(text);

@@ -1,14 +1,18 @@
 import Phaser from 'phaser';
 import { Background } from './background';
 import { Cannon } from './cannon';
-import { FISH_POOL, MIN_SHOT_INTERVAL, PROJECTILE_POOL } from './config';
+import { MIN_SHOT_INTERVAL } from './config';
 import { aimAngle, FishState, Gunner, ShotState, World } from './core';
 import { Fish } from './fish';
 import { Effects } from './fx';
+import { HitRateMonitor } from './hitrate';
 import { Hud } from './hud';
 import { Projectile } from './projectile';
 import { ATLAS, buildAtlas, buildBackgroundTextures } from './textures';
 import { Wallet } from './wallet';
+
+/** Open the game with ?debug or #debug to show live hit rates. */
+const DEBUG = /[?&#]debug\b/.test(location.search + location.hash);
 
 export class BootScene extends Phaser.Scene {
   constructor() {
@@ -28,6 +32,7 @@ export class GameScene extends Phaser.Scene {
   cannon!: Cannon;
   fish!: Fish[];
   projectiles!: Projectile[];
+  private readonly hitRate = new HitRateMonitor();
   private hud!: Hud;
   private background!: Background;
   private effects!: Effects;
@@ -47,17 +52,17 @@ export class GameScene extends Phaser.Scene {
   }
 
   create(): void {
-    this.world = new World({ hit: (shot, fish, captured) => this.onHit(shot, fish, captured) });
+    this.world = new World({
+      hit: (shot, fish, captured) => this.onHit(shot, fish, captured),
+      miss: (shot) => this.hitRate.record(shot.step, false),
+    });
     this.gunner = new Gunner(this.world);
     this.wallet = new Wallet();
 
     this.background = new Background(this);
-    const fish = this.createPool(Fish, FISH_POOL);
-    const projectiles = this.createPool(Projectile, PROJECTILE_POOL);
-    this.fish = fish.getChildren() as Fish[];
-    this.projectiles = projectiles.getChildren() as Projectile[];
-    this.fish.forEach((f, i) => f.bind(this.world.fish[i]));
-    this.projectiles.forEach((p, i) => p.bind(this.world.shots[i]));
+    // One sprite per world slot, all allocated up front; nothing is created during play.
+    this.fish = this.world.fish.map((slot) => this.add.existing(new Fish(this, slot)));
+    this.projectiles = this.world.shots.map((slot) => this.add.existing(new Projectile(this, slot)));
 
     this.effects = new Effects(this);
     this.cannon = new Cannon(this);
@@ -68,15 +73,7 @@ export class GameScene extends Phaser.Scene {
         this.gunner.step = this.wallet.step;
         this.cannon.setTier(this.wallet.step);
       },
-    });
-
-    // Arcade finds nearby pairs; the world keeps the first exact contact of each shot.
-    this.physics.add.overlap(projectiles, fish, undefined, (a, b) => {
-      const shot = (a as Projectile).slot;
-      const target = (b as Fish).slot;
-      if (shot.active && target.active) shot.contact(target);
-      return false;
-    });
+    }, DEBUG ? this.hitRate : undefined);
 
     this.createInput();
   }
@@ -110,14 +107,6 @@ export class GameScene extends Phaser.Scene {
     this.fire();
   }
 
-  /** Allocates every sprite up front; nothing is created during play. */
-  private createPool(classType: typeof Fish | typeof Projectile, size: number): Phaser.Physics.Arcade.Group {
-    const group = this.physics.add.group({ classType, maxSize: size });
-    group.createMultiple({ key: ATLAS, quantity: size });
-    for (const o of group.getChildren()) (o as Fish | Projectile).disableBody(true, true);
-    return group;
-  }
-
   /** One shot along the current aim. The bet is debited only if a projectile really leaves the barrel. */
   private fire(): void {
     const now = performance.now();
@@ -137,6 +126,7 @@ export class GameScene extends Phaser.Scene {
 
   private onHit(shot: ShotState, fish: FishState, captured: boolean): void {
     const sprite = this.fish[this.world.fish.indexOf(fish)];
+    this.hitRate.record(shot.step, true);
     this.effects.hit(shot.x, shot.y);
     if (!captured) {
       sprite.flashHit();
@@ -151,8 +141,8 @@ export class GameScene extends Phaser.Scene {
     const dt = Math.min(delta, 100) / 1000;
     const { world, gunner } = this;
 
-    // Arcade ran the overlap checks just before this; the world now resolves them and moves on.
     world.update(dt);
+    this.hitRate.update(dt);
     for (const f of this.fish) f.sync(dt);
     for (const p of this.projectiles) p.sync();
 

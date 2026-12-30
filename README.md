@@ -12,9 +12,30 @@ Fish have no health. Every hit is one roll:
 - `norm` makes `rtpBias` average 1 across the fish that shots actually hit, so the total comes out at RTP.
 - Both measurements live in `src/calibration.json`. After changing fish, cannon, spawn or multiplier settings, run `npm run calibrate`.
 
-The simulator runs the same rules code as the game (`src/core.ts`). Its reference player uses auto-fire with target lock.
+`npm run calibrate` stops without saving if any hit rate moved 0.005 or more between its last two rounds.
+
+The simulator runs the same rules code as the game, collisions included (`World.update()` in `src/core.ts`). Its reference player uses auto-fire with target lock.
+
+### Live hit rate
+
+The game logs its real hit rate per bet step to the console every 60 seconds, and warns when a step with at least 500 finished shots is more than 2 points away from `src/calibration.json`. Open the game with `?debug` or `#debug` to see it on screen. Styles that miss more often, such as auto-fire without lock at bet 20, can set off the warning too.
 
 "RTP per shot fired" values each simulated hit at its capture chance × multiplier. "Paid out by the rolls" adds up the actual random wins; it has the same average but is much noisier because of the rare x150.
+
+## Server
+
+`server/` is an Express + Postgres (14+) API. The game does not use it yet. It needs the `src/` folder beside it, because both read `src/bet-steps.json`. One coin is one cent.
+
+    cd server && npm install
+    export DATABASE_URL=postgres://user:password@localhost:5432/fish_cannon
+    npm run seed    # test player with 100000 cents; prints a token
+    npm start
+    TEST_DATABASE_URL=postgres://.../throwaway npm test
+
+- `POST /api/session`: 5 requests a minute per IP. Send `{"username"}` to create a player, or a bearer token to resume one.
+- `POST /api/shot`: 40 requests a second per player. Needs a bearer token, an `Idempotency-Key` header and `{"bet_cents"}` matching a bet step.
+- Sessions expire after 30 days without use. A daily job deletes them, and idempotency records older than 30 days.
+- Behind a reverse proxy, set `TRUST_PROXY` to the number of proxies, or all players share one IP limit. Rate limits are counted per server process.
 
 ## RTP check
 
@@ -30,6 +51,16 @@ Target 0.95 ±1% (0.9405 to 0.9595). 640,000 shots per bet step.
 | 5 | 10 | **0.9487** | 0.0004 | 0.9576 | 99.1% | 8.1 | 0.966 ± 0.006 | PASS |
 | 10 | 11 | **0.9499** | 0.0007 | 0.9622 | 98.7% | 8.3 | 0.957 ± 0.006 | PASS |
 | 20 | 12 | **0.9513** | 0.0008 | 0.9700 | 98.1% | 8.4 | 0.954 ± 0.006 | PASS |
+
+"lock, minnows only" must not return more than 0.98:
+
+| Bet | RTP per shot fired | Std. error | Hit rate | Ceiling | Paid out by the rolls | Result |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | **0.9508** | 0.0004 | 99.6% | 0.98 | 0.945 ± 0.006 | PASS |
+| 2 | **0.9497** | 0.0004 | 99.4% | 0.98 | 0.949 ± 0.006 | PASS |
+| 5 | **0.9510** | 0.0004 | 99.2% | 0.98 | 0.952 ± 0.006 | PASS |
+| 10 | **0.9521** | 0.0005 | 98.9% | 0.98 | 0.947 ± 0.006 | PASS |
+| 20 | **0.9560** | 0.0005 | 98.5% | 0.98 | 0.949 ± 0.006 | PASS |
 
 Capture rate per hit:
 
@@ -57,6 +88,5 @@ RTP per shot fired for other ways of playing (information only, not part of the 
 | --- | --- | --- | --- | --- | --- |
 | auto-fire, no lock | 0.939 | 0.935 | 0.929 | 0.922 | 0.922 |
 | aiming by hand | 0.950 | 0.949 | 0.950 | 0.949 | 0.951 |
-| lock, minnows only | 0.951 | 0.951 | 0.951 | 0.951 | 0.954 |
 | lock, biggest fish only | 0.935 | 0.938 | 0.940 | 0.941 | 0.944 |
 <!-- sim:end -->

@@ -1,3 +1,5 @@
+import betSteps from './bet-steps.json';
+
 export const WIDTH = 720;
 export const HEIGHT = 1280;
 
@@ -11,8 +13,8 @@ export const INITIAL_FISH = 8;
 export const MAX_BOUNCES = 3;
 
 export const STARTING_BALANCE = 1000;
-/** Whole numbers, ascending. Each step has its own cannon tier. */
-export const BET_STEPS: readonly number[] = [1, 2, 5, 10, 20];
+/** Whole numbers, ascending. Each step has its own cannon tier. The server reads the same file. */
+export const BET_STEPS: readonly number[] = betSteps;
 export const MIN_SHOT_INTERVAL = 60; // ms, hard limit for taps
 
 /** Target return per shot fired. */

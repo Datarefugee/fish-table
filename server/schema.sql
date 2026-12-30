@@ -28,6 +28,15 @@ CREATE TABLE IF NOT EXISTS ledger (
   admin_id            bigint,
   created_at          timestamptz NOT NULL DEFAULT now()
 );
+-- Added separately so databases created before this rule get it too. Ledger rows
+-- can't be edited, so any older row with another kind is left alone (NOT VALID).
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ledger_kind_check' AND conrelid = 'ledger'::regclass) THEN
+    ALTER TABLE ledger ADD CONSTRAINT ledger_kind_check
+      CHECK (kind IN ('shot', 'win', 'deposit', 'payout', 'adjust', 'reserve', 'release')) NOT VALID;
+  END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS ledger_player_newest ON ledger (player_id, id DESC);
 
 -- The database computes balance_after_cents itself, so the CHECK above holds
@@ -77,3 +86,4 @@ CREATE TABLE IF NOT EXISTS shot_requests (
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (player_id, key)
 );
+CREATE INDEX IF NOT EXISTS shot_requests_created ON shot_requests (created_at);

@@ -9,8 +9,6 @@ const game = new Phaser.Game({
   height: HEIGHT,
   backgroundColor: '#020b1c',
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
-  // Step physics with the real frame delta, so it stays smooth at any refresh rate.
-  physics: { default: 'arcade', arcade: { fixedStep: false } },
   render: { antialias: true, powerPreference: 'high-performance' },
   input: { activePointers: 3 },
   audio: { noAudio: true },
