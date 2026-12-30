@@ -9,9 +9,9 @@ export const HEIGHT = 1280;
 export const SWIM_FRAMES = 8;
 
 export const FISH_POOL = 18;
+/** Fish kept swimming at all times. */
+export const TARGET_FISH = 15;
 export const PROJECTILE_POOL = 96;
-export const SPAWN_INTERVAL = 0.5; // seconds
-export const INITIAL_FISH = 6;
 
 /** Whole numbers, ascending. Each step has its own cannon tier. The server reads the same file. */
 export const BET_STEPS: readonly number[] = betSteps;

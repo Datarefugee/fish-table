@@ -4,8 +4,8 @@
  */
 import { CAPTURE_CHANCES } from './capture';
 import {
-  CANNON_X, CANNON_Y, FISH_POOL, HEIGHT, INITIAL_FISH, pickSpecies, PROJECTILE_POOL,
-  SPAWN_INTERVAL, SPECIES, Species, TIERS, WIDTH,
+  CANNON_X, CANNON_Y, FISH_POOL, HEIGHT, pickSpecies, PROJECTILE_POOL,
+  SPECIES, Species, TARGET_FISH, TIERS, WIDTH,
 } from './config';
 
 export type Rng = () => number;
@@ -232,14 +232,18 @@ export interface WorldEvents {
 export class World {
   readonly fish = Array.from({ length: FISH_POOL }, () => new FishState());
   readonly shots = Array.from({ length: PROJECTILE_POOL }, () => new ShotState());
-  private spawnTimer = 0;
 
   constructor(
     private readonly events: WorldEvents,
     private readonly rng: Rng = Math.random,
     private readonly chances: readonly (readonly number[])[] = CAPTURE_CHANCES,
   ) {
-    for (let i = 0; i < INITIAL_FISH; i++) this.spawn();
+    this.stock();
+  }
+
+  /** Spawns until the target population is swimming. */
+  private stock(): void {
+    for (let n = this.fish.filter((f) => f.active).length; n < TARGET_FISH; n++) this.spawn();
   }
 
   spawn(species: Species = pickSpecies(this.rng())): FishState | undefined {
@@ -255,7 +259,7 @@ export class World {
     return shot !== undefined;
   }
 
-  /** One frame: collisions for the last movement, then spawning, then movement. */
+  /** One frame: collisions for the last movement, then movement, then spawning. */
   update(dt: number): void {
     for (const shot of this.shots) {
       if (shot.active) for (const fish of this.fish) if (fish.active) shot.contact(fish);
@@ -274,11 +278,6 @@ export class World {
       shot.clearContact();
     }
 
-    this.spawnTimer += dt;
-    while (this.spawnTimer >= SPAWN_INTERVAL) {
-      this.spawnTimer -= SPAWN_INTERVAL;
-      this.spawn();
-    }
     for (const f of this.fish) {
       if (!f.active) continue;
       f.advance(dt);
@@ -289,6 +288,7 @@ export class World {
       s.advance(dt);
       if (!s.active) this.events.miss?.(s);
     }
+    this.stock();
   }
 }
 
