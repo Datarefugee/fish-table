@@ -69,8 +69,8 @@ export class Hud {
     // The panel is interactive only so that taps on it don't fire the cannon.
     scene.add.image(PANEL_X, PANEL_Y, ATLAS, 'panel').setDepth(60).setInteractive();
     this.warning = scene.add.image(PANEL_X, PANEL_Y, ATLAS, 'panelWarning').setDepth(61).setAlpha(0);
-    this.label(PANEL_X - 48, PANEL_Y - 48, 'BET', 22, '#8fc9e6');
-    this.bet = this.label(PANEL_X - 48, PANEL_Y + 10, '', 58, '#ffd45e');
+    this.label(PANEL_X - 48, PANEL_Y - 48, 'COST\nPER SHOT', 17, '#8fc9e6').setAlign('center');
+    this.bet = this.label(PANEL_X - 48, PANEL_Y + 18, '', 58, '#ffd45e');
 
     const arrow = (dy: number, by: 1 | -1) =>
       this.button(PANEL_X + 52, PANEL_Y + dy, 'arrow', () => {

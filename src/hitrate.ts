@@ -48,6 +48,6 @@ export class HitRateMonitor {
     const n = this.shots[step];
     const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
     const live = n ? pct(this.hits[step] / n) : '-';
-    return `bet ${BET_STEPS[step]}: live ${live}, calibrated ${pct(calibration.steps[step].hitRate)}, ${this.hits[step]}/${n} shots`;
+    return `cost per shot ${BET_STEPS[step]}: live ${live}, calibrated ${pct(calibration.steps[step].hitRate)}, ${this.hits[step]}/${n} shots`;
   }
 }
