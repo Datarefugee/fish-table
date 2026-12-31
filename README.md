@@ -88,12 +88,16 @@ The look follows from the tier alone, for bots too, in their seat's colour. A sh
 - Bots' catches never shake, flash, throw coins or make a sound.
 - With "reduce motion" on in the player's device there is no shake, and the flash is a quarter as strong.
 
+### Water
+
+The water drifts from blue through green to violet and back in 60 seconds (`src/background.ts`, colours in `src/textures.ts`). The three are equally bright, so nothing flashes. With "reduce motion" on it keeps its colour.
+
 ### Sound
 
-Everything is made in the browser by code; there are no audio files. `AUDIO.md` records where it comes from. Nothing is created before the first shot, because phones block sound until the player touches the screen.
+The effects are made in the browser by code. The music is a file, also made by code, because iPhones buzzed when they had to mix it while drawing the game. `AUDIO.md` records where it comes from. Nothing plays before the first finished tap, because phones block sound until then.
 
 - `src/sound.ts`: the player's own catches, by size of prize (above). Catches within 2 seconds of each other are a streak, and each one plays the next note up. Bots make no sound.
-- `src/music.ts`: a quiet 48 second loop, rendered once in the background.
+- `src/music.ts`: makes the quiet 48 second loop in `public/music.wav`. After a change here, render the file again.
 - Sound pauses while the page is out of view and comes back with it. If a phone leaves it silent, the next tap starts it afresh.
 - The two buttons at the top switch effects and music. The choice stays in the browser.
 

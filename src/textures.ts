@@ -115,17 +115,21 @@ async function buildHoloGear(textures: Phaser.Textures.TextureManager): Promise<
 /** Extra height of the gradient image, used up by its slow vertical drift. */
 export const GRADIENT_OVERSCAN = 240;
 
+/** The water's colours, surface to seabed, and that of its haze. Equally bright, so that going from one to the next only changes the hue. */
+export const WATERS = [
+  { key: 'blue', depths: ['#0b4570', '#082f58', '#051d3d', '#020a1c'], haze: 0x46aad7 },
+  { key: 'green', depths: ['#0a4d3e', '#073732', '#042321', '#020d0f'], haze: 0x46b98f },
+  { key: 'violet', depths: ['#453880', '#2f2563', '#1c1645', '#0b081f'], haze: 0x9a8ee0 },
+] as const;
+
 export function buildBackgroundTextures(textures: Phaser.Textures.TextureManager): void {
-  // Depth gradient, with noise to hide 8-bit banding.
-  {
+  // Depth gradients, with noise to hide 8-bit banding.
+  for (const { key, depths } of WATERS) {
     const h = HEIGHT + GRADIENT_OVERSCAN;
-    const tex = textures.createCanvas('gradient', WIDTH, h)!;
+    const tex = textures.createCanvas(key, WIDTH, h)!;
     const ctx = tex.getContext();
     const g = ctx.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, '#0b4570');
-    g.addColorStop(0.28, '#082f58');
-    g.addColorStop(0.62, '#051d3d');
-    g.addColorStop(1, '#020a1c');
+    [0, 0.28, 0.62, 1].forEach((at, i) => g.addColorStop(at, depths[i]));
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, WIDTH, h);
     const img = ctx.getImageData(0, 0, WIDTH, h);
@@ -139,7 +143,7 @@ export function buildBackgroundTextures(textures: Phaser.Textures.TextureManager
     tex.refresh();
   }
 
-  // Tileable soft haze, scrolled at two speeds for parallax.
+  // Tileable soft haze, scrolled at two speeds for parallax. White, to be tinted.
   {
     const S = 512;
     const tex = textures.createCanvas('haze', S, S)!;
@@ -149,8 +153,8 @@ export function buildBackgroundTextures(textures: Phaser.Textures.TextureManager
       const r = rnd.between(90, 200), bx = rnd.between(0, S), by = rnd.between(0, S);
       for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
         const g = ctx.createRadialGradient(bx + ox, by + oy, 0, bx + ox, by + oy, r);
-        g.addColorStop(0, 'rgba(70,170,215,0.30)');
-        g.addColorStop(1, 'rgba(70,170,215,0)');
+        g.addColorStop(0, 'rgba(255,255,255,0.30)');
+        g.addColorStop(1, 'rgba(255,255,255,0)');
         ctx.fillStyle = g;
         ctx.fillRect(0, 0, S, S);
       }

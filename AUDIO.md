@@ -1,6 +1,6 @@
 # Sound and music: source and licence
 
-The game has no audio files. Every sound is made by the player's browser from code in this repository.
+Every sound is made by code in this repository. The effects are made in the player's browser. The music was rendered from `src/music.ts` into `public/music.wav`, the only audio file.
 
 | Sound | Where | Source |
 | --- | --- | --- |
