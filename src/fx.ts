@@ -144,6 +144,8 @@ export class Effects {
   private nextText = 0;
   private readonly pops: Pop[] = [];
   private nextPop = 0;
+  /** The kraken's rings and glows. Apart, as shots on auto-fire would take theirs back before they are due. */
+  private readonly krakenPops: Pop[] = [];
   private readonly sparks: Phaser.GameObjects.Particles.ParticleEmitter;
   private readonly bubbles: Phaser.GameObjects.Particles.ParticleEmitter;
   private readonly coins: Phaser.GameObjects.Particles.ParticleEmitter;
@@ -159,6 +161,7 @@ export class Effects {
 
   constructor(private readonly scene: Phaser.Scene) {
     for (let i = 0; i < 40; i++) this.pops.push(scene.add.existing(new Pop(scene)));
+    for (let i = 0; i < 2 * SPECTRUM.length; i++) this.krakenPops.push(scene.add.existing(new Pop(scene)));
     for (let i = 0; i < 12; i++) this.texts.push(scene.add.existing(new FloatingText(scene)));
 
     this.sparks = scene.add.particles(0, 0, ATLAS, {
@@ -258,8 +261,8 @@ export class Effects {
     if (show.shake) this.shake(...show.shake);
     if (tier === 'kraken') {
       SPECTRUM.forEach((tint, i) => {
-        this.pop('ring', fish.x, fish.y, 0.3, 6.5 + i * 0.4, 1.1, tint).after(i * 0.28);
-        this.pop('glow', fish.x, fish.y, 1, 5, 0.9, tint).after(i * 0.28);
+        this.krakenPops[2 * i].play('ring', fish.x, fish.y, 0.3, 6.5 + i * 0.4, 1.1, tint).after(i * 0.28);
+        this.krakenPops[2 * i + 1].play('glow', fish.x, fish.y, 1, 5, 0.9, tint).after(i * 0.28);
       });
     }
     if (!show.flash) return;
@@ -282,7 +285,7 @@ export class Effects {
   }
 
   update(dt: number): void {
-    for (const p of this.pops) if (p.active) p.step(dt);
+    for (const pool of [this.pops, this.krakenPops]) for (const p of pool) if (p.active) p.step(dt);
     for (const t of this.texts) if (t.active) t.step(dt);
     for (const w of this.waves) if ((w.wait -= dt) <= 0) {
       this.coins.explode(w.coins, w.x, w.y);

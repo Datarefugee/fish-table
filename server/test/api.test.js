@@ -11,6 +11,7 @@ import { promisify } from 'node:util';
 import { after, before, test } from 'node:test';
 import { ensureAdmin } from '../admin.js';
 import { createApp, STARTING_COINS } from '../app.js';
+import { tierOf } from '../../src/celebrate.ts';
 import { backupConfig, backupIfDue } from '../backup.js';
 import { cleanup } from '../cleanup.js';
 import { addToLedger, applySchema, createPool, transaction } from '../db.js';
@@ -822,6 +823,11 @@ test('the ledger knows only the kinds of a coins-only game', async () => {
 
 const buyItem = (p, item, key = randomUUID(), price = COSMETICS.find((c) => c.id === item)?.price) => post('/api/shop/buy', { item, price }, { token: p.token, key });
 const wearItem = (p, kind, item) => post('/api/shop/wear', { kind, item }, { token: p.token });
+
+test('every species has a size of catch effect, and the kraken alone has the biggest', () => {
+  const tiers = Object.fromEntries(Object.entries(MULTIPLIERS).map(([species, m]) => [species, tierOf(m)]));
+  assert.deepEqual(tiers, { minnow: 'small', clownfish: 'small', puffer: 'medium', turtle: 'medium', shark: 'large', dragon: 'dragon', kraken: 'kraken' });
+});
 
 test('shop: buying debits the price once, hands the item over and puts it on', async () => {
   const p = await newPlayer(3000);

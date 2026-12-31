@@ -15,7 +15,7 @@ const MIX_RATE = 44_100;
 /** Seconds each sound lasts at most. */
 const LENGTH: Record<Tier, number> = { small: 0.6, medium: 0.8, large: 1.7, dragon: 2.8, kraken: 5 };
 const ARRIVAL_LENGTH = 3.6;
-/** Sounds playing at once. In a rush the oldest gives way. */
+/** Sounds playing at once. In a rush the shortest gives way, and of those the oldest, so that no small catch cuts a fanfare off. */
 const MOST_SOUNDS = 8;
 
 /** A catch within this many ms of the last one builds the streak. */
@@ -272,7 +272,11 @@ export class Sound {
         const i = this.sounding.indexOf(source);
         if (i >= 0) this.sounding.splice(i, 1);
       });
-      if (this.sounding.length >= MOST_SOUNDS) this.sounding.shift()!.stop();
+      if (this.sounding.length >= MOST_SOUNDS) {
+        const shortest = this.sounding.reduce((a, b) => (b.buffer!.duration < a.buffer!.duration ? b : a));
+        this.sounding.splice(this.sounding.indexOf(shortest), 1);
+        shortest.stop();
+      }
       this.sounding.push(source);
       source.start();
     } catch (err) {
