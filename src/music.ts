@@ -22,7 +22,7 @@ function noise(ctx: BaseAudioContext, seconds: number, shape: (t: number) => num
   return buffer;
 }
 
-/** Renders the loop once, off the main thread. It has no gap or click where it starts over. */
+/** Renders the loop. The game plays the result as public/music.wav (at 0.33 of this level): after a change here, render that again. It has no gap or click where it starts over. */
 export async function renderMusic(): Promise<AudioBuffer> {
   // Two rounds, of which the second is kept: it opens with the first one's fading notes and echo.
   const ctx = new OfflineAudioContext(1, 2 * LOOP * RATE, RATE);

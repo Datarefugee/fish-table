@@ -1,12 +1,15 @@
 import { Tier, tierOf } from './celebrate';
-import { hertz, renderMusic } from './music';
+import { hertz } from './music';
 
 /** Which sounds the player wants. Kept in the browser between visits. */
 const SAVED = 'fish-cannon.sound';
 export type Channel = 'effects' | 'music';
-const LEVEL: Record<Channel, number> = { effects: 0.5, music: 0.33 };
+const EFFECTS_LEVEL = 0.5;
+/** The loop from music.ts, rendered. Its level is in the file, as iPhones ignore the volume a page asks for. */
+const MUSIC_FILE = 'music.wav';
+/** What a browser takes as leave to make sound. On a touch screen that is letting go, not touching down. */
+const TAPS = ['touchend', 'click', 'mousedown', 'keydown'];
 const FADE = 0.15; // seconds, for switching a channel
-const MUSIC_FADE = 4;
 const RETURN_TIME = 250; // ms, twice
 const MIX_RATE = 44_100;
 /** Seconds each sound lasts at most. */
@@ -134,48 +137,28 @@ function load(): Record<Channel, boolean> {
   }
 }
 
-/** All the game's sound. Silent until `wake`, as phones allow none before the player has touched the screen. */
+/**
+ * All the game's sound. Silent until the first finished tap, as phones allow none before that.
+ * The music plays from a file, outside the audio graph: iPhones buzzed when they had to mix it in while drawing the game.
+ */
 export class Sound {
   private readonly on = load();
   private ctx?: AudioContext;
-  private readonly gains = {} as Record<Channel, GainNode>;
+  private effects!: GainNode;
+  private music?: HTMLAudioElement;
   private streak = 0;
   private lastCapture = -Infinity;
-  /** The context whose music has been started, and the music itself, which outlives a context. */
-  private playing?: AudioContext;
-  private loop?: Promise<AudioBuffer>;
   /** Effects already mixed, by name. */
   private readonly mixed = new Map<string, Promise<AudioBuffer>>();
   private readonly sounding: AudioBufferSourceNode[] = [];
   /** Silent since the page came back. The next tap starts over. */
   private stuck = false;
 
-  isOn(channel: Channel): boolean {
-    return this.on[channel];
-  }
-
-  toggle(channel: Channel): void {
-    this.on[channel] = !this.on[channel];
-    try {
-      localStorage.setItem(SAVED, JSON.stringify(this.on));
-    } catch {
-      // Storage blocked: the choice lasts until the page closes.
-    }
-    const { ctx } = this;
-    if (!ctx) return;
-    this.gains[channel].gain.setTargetAtTime(this.level(channel), ctx.currentTime, FADE / 3);
-    void this.startMusic();
-  }
-
-  /** Call on every shot; the first one starts everything. */
-  wake(): void {
-    if (this.ctx || typeof AudioContext === 'undefined') return;
-    this.open();
-    // On a touch screen the press does not count yet, only letting go does. So keep asking.
-    for (const event of ['pointerup', 'touchend', 'click', 'keydown']) {
+  constructor() {
+    for (const event of TAPS) {
       addEventListener(event, () => {
         // A tap may start a new context, which a page coming back may not.
-        if (this.stuck) this.open();
+        if (!this.ctx || this.stuck) this.open();
         else this.follow();
       }, { capture: true, passive: true });
     }
@@ -191,26 +174,40 @@ export class Sound {
     });
   }
 
+  isOn(channel: Channel): boolean {
+    return this.on[channel];
+  }
+
+  toggle(channel: Channel): void {
+    this.on[channel] = !this.on[channel];
+    try {
+      localStorage.setItem(SAVED, JSON.stringify(this.on));
+    } catch {
+      // Storage blocked: the choice lasts until the page closes.
+    }
+    const { ctx } = this;
+    if (!ctx) return;
+    this.effects.gain.setTargetAtTime(this.on.effects ? EFFECTS_LEVEL : 0, ctx.currentTime, FADE / 3);
+    this.follow();
+  }
+
   /** A fresh context. Replaces one that the phone has left for dead. */
   private open(): void {
+    if (typeof AudioContext === 'undefined') return;
     this.stuck = false;
     void this.ctx?.close().catch(() => {});
     const ctx = this.ctx = new AudioContext({ latencyHint: 'playback' }); // a longer buffer, for phones that are busy drawing
-    // For the effects alone: it would push the music down at every catch.
     const limiter = ctx.createDynamicsCompressor();
     limiter.connect(ctx.destination);
     this.sounding.length = 0;
-    for (const channel of ['effects', 'music'] as const) {
-      const gain = this.gains[channel] = ctx.createGain();
-      gain.gain.value = this.level(channel);
-      gain.connect(channel === 'effects' ? limiter : ctx.destination);
-    }
+    this.effects = ctx.createGain();
+    this.effects.gain.value = this.on.effects ? EFFECTS_LEVEL : 0;
+    this.effects.connect(limiter);
     // A pause can take effect after the player is already back, and a phone call pauses without asking.
     ctx.addEventListener('statechange', () => {
       if (ctx === this.ctx) this.follow();
     });
     this.follow();
-    void this.startMusic();
   }
 
   /** Plays while the page is in view, and pauses while it is not. */
@@ -220,6 +217,20 @@ export class Sound {
     if (document.hidden) {
       if (ctx.state === 'running') void ctx.suspend().catch(() => {});
     } else if (ctx.state !== 'running') void ctx.resume().catch(() => {});
+    this.followMusic();
+  }
+
+  /** Not loaded at all for players who keep it off. If the browser refuses, the next tap asks again. */
+  private followMusic(): void {
+    if (!this.on.music || document.hidden) {
+      this.music?.pause();
+      return;
+    }
+    if (!this.music) {
+      this.music = new Audio(MUSIC_FILE);
+      this.music.loop = true;
+    }
+    if (this.music.paused) void this.music.play().catch(() => {});
   }
 
   /** Some phones come back silent, even with a context that says it is running. Its clock tells. */
@@ -256,7 +267,7 @@ export class Sound {
       if (ctx !== this.ctx || ctx.state !== 'running') return;
       const source = ctx.createBufferSource();
       source.buffer = buffer;
-      source.connect(this.gains.effects);
+      source.connect(this.effects);
       source.addEventListener('ended', () => {
         const i = this.sounding.indexOf(source);
         if (i >= 0) this.sounding.splice(i, 1);
@@ -267,31 +278,6 @@ export class Sound {
     } catch (err) {
       this.mixed.delete(name);
       console.warn('No sound:', err);
-    }
-  }
-
-  private level(channel: Channel): number {
-    return this.on[channel] ? LEVEL[channel] : 0;
-  }
-
-  /** Not rendered at all for players who keep it off. */
-  private async startMusic(): Promise<void> {
-    const ctx = this.ctx!;
-    if (this.playing === ctx || !this.on.music) return;
-    this.playing = ctx;
-    try {
-      const buffer = await (this.loop ??= renderMusic());
-      if (ctx !== this.ctx) return;
-      const source = ctx.createBufferSource();
-      source.buffer = buffer;
-      source.loop = true;
-      const fade = ctx.createGain();
-      fade.gain.setValueAtTime(0, ctx.currentTime);
-      fade.gain.linearRampToValueAtTime(1, ctx.currentTime + MUSIC_FADE);
-      source.connect(fade).connect(this.gains.music);
-      source.start();
-    } catch (err) {
-      console.warn('No music:', err);
     }
   }
 }

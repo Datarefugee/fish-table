@@ -195,7 +195,6 @@ export class GameScene extends Phaser.Scene {
     if (!shot) return;
 
     this.lastShotAt = now;
-    this.audio.wake();
     gunner.fired();
     this.tickets.set(shot, this.wallet.fire());
     const sprite = this.projectiles[world.shots.indexOf(shot)];
