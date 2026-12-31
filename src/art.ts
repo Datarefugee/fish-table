@@ -308,13 +308,13 @@ function barrel(tier: number): string {
     <circle cx="${TIERS[tier].pivot}" cy="${m}" r="11" fill="url(#a)" ${st}/>`);
 }
 
-/** `plain` is white, to be tinted. */
-function shot(tier: number, plain = false): string {
+/** The round shot with a tail: the look of tier 1, and in white, to be tinted, of every tier with a trail from the shop. */
+function roundShot(tier: number, plain = false): string {
   const [w, h] = TIERS[tier].shot;
   const r = TIERS[tier].radius;
   const hx = w - r - 4;
   const m = h / 2;
-  const [core, mid] = [['#fffbe0', '#ffc23d'], ['#f0ffea', '#5ee86f'], ['#eaffff', '#35d6f5'], ['#fff1e6', '#ff7a45'], ['#fff0fa', '#ff56b4'], ['#ffffff', '#ffffff']][plain ? 5 : tier];
+  const [core, mid] = plain ? ['#ffffff', '#ffffff'] : ['#fffbe0', '#ffc23d'];
   return svg(w, h, `
     <defs>
       <linearGradient id="t" x1="0" x2="1"><stop offset="0" stop-color="${mid}" stop-opacity="0"/><stop offset="1" stop-color="${mid}" stop-opacity=".85"/></linearGradient>
@@ -322,6 +322,76 @@ function shot(tier: number, plain = false): string {
     </defs>
     <path d="M0 ${m} L${hx} ${m - r * 0.85} L${hx} ${m + r * 0.85} Z" fill="url(#t)"/>
     <circle cx="${hx}" cy="${m}" r="${r + 4}" fill="url(#g)"/>`);
+}
+
+/** Fades from nothing at the tail to full strength towards the head. */
+const fade = (id: string, colour: string, from: number, to: number) =>
+  `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${from}" y1="0" x2="${to}" y2="0"><stop offset="0" stop-color="${colour}" stop-opacity="0"/><stop offset=".55" stop-color="${colour}"/></linearGradient>`;
+
+/** Tiers 2 and 3: a straight thin beam. */
+function laser(w: number, h: number, hx: number, colour: string, twin: boolean): string {
+  const m = h / 2;
+  const line = (y: number, width: number, stroke: string, opacity = 1) =>
+    `<path d="M4 ${y} H${hx}" stroke="url(#${stroke})" stroke-width="${width}" opacity="${opacity}"/>`;
+  const beams = twin ? [m - 6, m + 6] : [m];
+  return svg(w, h, `
+    <defs>${fade('c', colour, 0, hx)}${fade('w', '#ffffff', 0, hx)}</defs>
+    ${line(m, twin ? 27 : 20, 'c', 0.16)}${beams.map((y) => line(y, 9, 'c', 0.85) + line(y, 3.6, 'w')).join('')}`);
+}
+
+/** Tier 4: a bolt that jumps between fixed shapes. It stays within the width of the shot, as it hits one fish only. */
+function lightning(w: number, h: number, hx: number, colour: string, frame: number): string {
+  const m = h / 2;
+  const bends = [[0, 9, -8, 6, -10, 5], [0, -7, 9, -9, 5, -7], [0, 5, -10, 9, -5, 9]][frame];
+  const x = (i: number) => (hx * i) / bends.length;
+  const points = [...bends.map((b, i): [number, number] => [x(i) + (i % 2) * 4, m + b]), [hx, m]];
+  const bolt = `M${points.map(([px, py]) => `${n(px)} ${n(py)}`).join(' L')}`;
+  // A short side spark from one of the bends.
+  const [sx, sy] = points[2 + frame];
+  const spark = `M${n(sx)} ${n(sy)} l-9 ${sy > m ? 5 : -5} l-7 ${sy > m ? -3 : 3}`;
+  return svg(w, h, `
+    <defs>${fade('c', colour, 0, hx)}${fade('w', '#ffffff', 0, hx)}</defs>
+    <g fill="none"><path d="${bolt}" stroke="url(#c)" stroke-width="13" opacity=".25"/><path d="${spark}" stroke="url(#c)" stroke-width="3"/>
+    <path d="${bolt}" stroke="url(#c)" stroke-width="7"/><path d="${bolt}" stroke="url(#w)" stroke-width="3"/></g>
+    <circle cx="${hx}" cy="${m}" r="9" fill="${colour}" opacity=".5"/><circle cx="${hx}" cy="${m}" r="5" fill="#fff"/>`);
+}
+
+/** Tier 5: a compact ball of plasma with threads turning inside it and two strands behind. */
+function plasma(w: number, h: number, hx: number, colour: string, frame: number): string {
+  const m = h / 2, r = TIERS[4].radius, turn = (TAU * frame) / (3 * 3); // three threads, so a third of a turn is a full cycle
+  const strand = (side: number) => `M${n(hx)} ${m} ${Array.from({ length: 13 }, (_, i) => {
+    const s = i / 12;
+    return `L${n(hx * (1 - s))} ${n(m + side * 11 * (1 - s) * Math.sin(TAU * (s * 1.5 + frame / 3)))}`;
+  }).join(' ')}`;
+  const thread = (k: number) => {
+    const a = turn + (TAU * k) / 3;
+    const at = (radius: number, angle: number) => `${n(hx + radius * Math.cos(angle))} ${n(m + radius * Math.sin(angle))}`;
+    return `M${at(2, a)} Q${at(r * 0.6, a + 0.9)} ${at(r * 0.86, a + 0.35)}`;
+  };
+  return svg(w, h, `
+    <defs>${fade('c', colour, 0, hx)}${fade('w', '#ffffff', 0, hx)}
+      <radialGradient id="g"><stop offset="0" stop-color="#fff"/><stop offset=".28" stop-color="#ffd9f1"/><stop offset=".62" stop-color="${colour}"/><stop offset=".82" stop-color="#8a2be2" stop-opacity=".9"/><stop offset="1" stop-color="#8a2be2" stop-opacity="0"/></radialGradient></defs>
+    <g fill="none">${[1, -1].map((side) => `<path d="${strand(side)}" stroke="url(#c)" stroke-width="7" opacity=".6"/><path d="${strand(side)}" stroke="url(#w)" stroke-width="2"/>`).join('')}</g>
+    <circle cx="${hx}" cy="${m}" r="${r + 3}" fill="url(#g)"/>
+    <g stroke="#fff" stroke-width="2.2" fill="none">${[0, 1, 2].map((k) => `<path d="${thread(k)}"/>`).join('')}</g>`);
+}
+
+/** Pictures each tier's shot goes through while it flies. */
+export const SHOT_FRAMES = [1, 1, 1, 3, 3];
+/** Length of the picture and height. The shot itself is the head, `radius` + 4 px from the right end. */
+const SHOT_SIZE = [TIERS[0].shot, [88, 32], [100, 40], [104, 42], [112, 48]] as const;
+
+/** A shot's look follows from its tier alone. Only looks: what it hits is up to `radius` in the config. */
+function tierShot(tier: number, frame: number): string {
+  const [w, h] = SHOT_SIZE[tier];
+  const hx = w - TIERS[tier].radius - 4;
+  switch (tier) {
+    case 0: return roundShot(0);
+    case 1: return laser(w, h, hx, '#5ee86f', false);
+    case 2: return laser(w, h, hx, '#35d6f5', true);
+    case 3: return lightning(w, h, hx, '#8f8bff', frame);
+    default: return plasma(w, h, hx, '#ff56b4', frame);
+  }
 }
 
 const mount = () => svg(220, 120, `
@@ -369,8 +439,8 @@ const radial = (size: number, ...stops: [number, number][]) => svg(size, size, `
 export const STATIC_ART: [name: string, w: number, h: number, svg: string][] = [
   ...TIERS.flatMap((t, i): [string, number, number, string][] => [
     [`barrel${i}`, ...t.barrel, barrel(i)],
-    [`shot${i}`, ...t.shot, shot(i)],
-    [`plainShot${i}`, ...t.shot, shot(i, true)],
+    ...Array.from({ length: SHOT_FRAMES[i] }, (_, f): [string, number, number, string] => [`shot${i}_${f}`, ...SHOT_SIZE[i], tierShot(i, f)]),
+    [`plainShot${i}`, ...t.shot, roundShot(i, true)],
   ]),
   ['mount', 220, 120, mount()],
   ['panel', 212, 176, panel('#03142b', '#7fd0f2', 2.5)],

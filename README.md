@@ -60,6 +60,18 @@ Every extra bot takes more fish the player has already shot at, so each number o
 
 `?room=` labels the table. Nothing is networked yet.
 
+### Shot looks
+
+| Tier (bet) | Shot |
+| --- | --- |
+| 1 (1) | Plain round shot |
+| 2 (2) | Green laser |
+| 3 (5) | Twin blue laser |
+| 4 (10) | Lightning |
+| 5 (20) | Plasma |
+
+The look follows from the tier alone, for bots too, in their seat's colour. A shot trail from the shop replaces it while it is worn. A shot hits one fish, so nothing here may suggest more: no blasts, no arcs to other fish. The looks are in `src/art.ts` and `src/projectile.ts`, which the simulator does not load.
+
 ### Catch effects
 
 `tierOf` in `src/celebrate.ts` sorts catches by prize multiplier, for both `src/fx.ts` and `src/sound.ts`. Most catches are small and stay quiet, so that the big ones stand out.
