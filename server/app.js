@@ -1,8 +1,10 @@
+import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { addToLedger, createSession, getBalance, hashToken, RETENTION, transaction } from './db.js';
+import { demoName } from './demo-name.js';
 import { boardsFor, leaderboards, offBoards } from './leaderboard.js';
 import { checkPassword, hashPassword } from './password.js';
 import { ipKey, rateLimit } from './rate-limit.js';
@@ -15,7 +17,7 @@ export const STARTING_COINS = 500;
 const ONLINE_WITHIN = '90 seconds';
 export const LIMITS = {
   shot: { limit: 40, windowMs: 1000 }, // per player
-  login: { limit: 5, windowMs: 60_000 }, // per IP, sign-ups and log-ins together
+  login: { limit: 5, windowMs: 60_000 }, // per IP, sign-ups, demos and log-ins together
 };
 
 const USERNAME = /^[A-Za-z0-9_-]{3,32}$/;
@@ -38,13 +40,21 @@ export const validCredentials = (username, password) => typeof username === 'str
   && USERNAME.test(username) && password.length >= PASSWORD_LENGTH[0] && password.length <= PASSWORD_LENGTH[1];
 
 /** Adds a player with the starting coins. Returns undefined if the name is taken. */
-export async function createPlayer(db, username, passwordHash) {
+export async function createPlayer(db, username, passwordHash, demo = false) {
   const { rows: [player] } = await db.query(
-    'INSERT INTO players (username, password_hash) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING id, username',
-    [username, passwordHash],
+    'INSERT INTO players (username, password_hash, is_demo) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING id, username',
+    [username, passwordHash, demo],
   );
   if (!player) return undefined;
   return { ...player, ...(await addToLedger(db, player.id, STARTING_COINS, 'adjust', 'starting coins')) };
+}
+
+/** Adds a player and logs them in: what the game needs to start. Returns undefined if the name is taken. */
+async function signUp(db, username, passwordHash, demo) {
+  const player = await createPlayer(db, username, passwordHash, demo);
+  if (!player) return undefined;
+  const { id, ...account } = player;
+  return { token: await createSession(db, id), ...account, ...(await dailyWait(db, id)), cosmetics: await cosmeticsOf(db, id), chances: CHANCES, odds: ODDS };
 }
 
 export function createApp(pool, limits = LIMITS) {
@@ -81,13 +91,16 @@ export function createApp(pool, limits = LIMITS) {
     const input = credentials(req, res);
     if (!input) return;
     const hash = await hashPassword(input.password);
-    const created = await transaction(pool, async (db) => {
-      const player = await createPlayer(db, input.username, hash);
-      if (!player) return;
-      const { id, ...account } = player;
-      return { token: await createSession(db, id), ...account, ...(await dailyWait(db, id)), cosmetics: await cosmeticsOf(db, id), chances: CHANCES, odds: ODDS };
-    });
+    const created = await transaction(pool, (db) => signUp(db, input.username, hash));
     if (!created) return res.status(409).json({ error: 'username_taken' });
+    res.status(201).json(created);
+  });
+
+  // A throwaway account in one tap. Its password is random and shown to nobody, so there is no logging back in.
+  app.post('/api/demo', loginLimit, async (_req, res) => {
+    const hash = await hashPassword(randomBytes(32).toString('base64'));
+    let created;
+    while (!created) created = await transaction(pool, (db) => signUp(db, demoName(), hash, true)); // again if the name is taken
     res.status(201).json(created);
   });
 

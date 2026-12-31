@@ -140,6 +140,27 @@ test('a miss debits the bet at every step', async () => {
   assert.equal(await count('shots', p.id), BET_STEPS.length);
 });
 
+test('demo: a marked account with a random name and the usual coins, that nobody can log back in to', async () => {
+  const made = await post('/api/demo', {});
+  assert.deepEqual([made.status, made.body.balance], [201, STARTING_COINS]);
+  const signup = await post('/api/signup', { username: newName(), password: PASSWORD });
+  assert.deepEqual(Object.keys(made.body).sort(), Object.keys(signup.body).sort());
+  assert.equal(made.body.daily_wait_ms, signup.body.daily_wait_ms);
+  assert.match(made.body.username, /^[A-Za-z]+\d{5}$/);
+
+  const again = await post('/api/demo', {});
+  assert.notEqual(again.body.username, made.body.username);
+  const marks = (await pool.query('SELECT is_demo, is_admin FROM players WHERE username = ANY($1) ORDER BY id', [[made.body.username, signup.body.username]])).rows;
+  assert.deepEqual(marks, [{ is_demo: true, is_admin: false }, { is_demo: false, is_admin: false }]);
+
+  const p = { token: made.body.token };
+  assert.equal((await shoot(p, 5)).body.balance, STARTING_COINS - 5);
+  assert.deepEqual([(await post('/api/daily', {}, p)).status, await balance(p)], [200, STARTING_COINS - 5 + DAILY.coins]);
+  assert.equal((await post('/api/login', { username: made.body.username, password: PASSWORD })).status, 401);
+  await post('/api/logout', {}, p);
+  assert.equal((await call('GET', '/api/me', undefined, p)).status, 401);
+});
+
 test('signup, login and me all serve the calibrated capture chances', async () => {
   const p = await newPlayer();
   const login = await post('/api/login', { username: p.username, password: PASSWORD });
@@ -311,6 +332,7 @@ test('real limits: 40 shots a second per player, 5 log-ins a minute per IP', asy
 
   const calls = [];
   for (let i = 0; i < 6; i++) calls.push((await post(i % 2 ? '/api/login' : '/api/signup', { username: a.username, password: PASSWORD }, { to })).status);
+  assert.equal((await post('/api/demo', {}, { to })).status, 429); // demos share that limit
   assert.deepEqual(calls, [409, 200, 409, 200, 409, 429]);
 });
 

@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS players (
   created_at    timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE players ADD COLUMN IF NOT EXISTS is_admin boolean NOT NULL DEFAULT false;
+-- Made by the "Play demo" button. Nobody knows the password, so it lasts as long as its session.
+ALTER TABLE players ADD COLUMN IF NOT EXISTS is_demo boolean NOT NULL DEFAULT false;
 CREATE UNIQUE INDEX IF NOT EXISTS players_username_key ON players (lower(username));
 
 CREATE TABLE IF NOT EXISTS sessions (

@@ -23,7 +23,8 @@
       #login input, #login button { box-sizing: border-box; width: 100%; min-height: 48px; border-radius: 12px; font: inherit; }
       #login input { padding: 0 14px; border: 1px solid #7fd0f280; background: #020b1c; color: inherit; }
       #login button { border: 1px solid #ffd45e; background: none; color: #ffd45e; font-weight: 700; cursor: pointer; }
-      #login button[value=login] { background: #ffd45e; color: #06203f; }
+      #login .small { margin-top: -6px; font-size: 14px; }
+      #login button[value=login], #login #demo { background: #ffd45e; color: #06203f; }
       #login button:disabled { opacity: 0.5; }
       #login :focus-visible { outline: 3px solid #7fd0f2; outline-offset: 2px; }
       #login [role=alert] { color: #ffb4a8; }
@@ -61,6 +62,8 @@
     <form id="login" hidden>
       <h1>Coral Kaboom</h1>
       <p>New players start with 500 free coins and can claim 500 more daily when running low. Catch fish to win coin prizes.</p>
+      <button type="button" id="demo">Play demo</button>
+      <p class="small">No sign-up: you get a random name. Log out and the account is gone for good. 18 or older only. By playing you accept the <a href="/terms" target="_blank">terms</a>.</p>
       <label>Username <input name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" minlength="3" maxlength="32" pattern="[A-Za-z0-9_\-]+" title="Letters, numbers, - and _" required /></label>
       <label>Password <input name="password" type="password" autocomplete="current-password" minlength="8" maxlength="200" required /></label>
       <div role="alert"></div>
