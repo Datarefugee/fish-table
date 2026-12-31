@@ -342,13 +342,13 @@ function laser(w: number, h: number, hx: number, colour: string, twin: boolean):
 /** Tier 4: a bolt that jumps between fixed shapes. It stays within the width of the shot, as it hits one fish only. */
 function lightning(w: number, h: number, hx: number, colour: string, frame: number): string {
   const m = h / 2;
-  const bends = [[0, 9, -8, 6, -10, 5], [0, -7, 9, -9, 5, -7], [0, 5, -10, 9, -5, 9]][frame];
+  const bends = [[0, 9, -9, 7], [0, -8, 9, -8], [0, 6, -10, 9]][frame];
   const x = (i: number) => (hx * i) / bends.length;
-  const points = [...bends.map((b, i): [number, number] => [x(i) + (i % 2) * 4, m + b]), [hx, m]];
+  const points = [...bends.map((b, i): [number, number] => [x(i) + (i % 2) * 3, m + b]), [hx, m]];
   const bolt = `M${points.map(([px, py]) => `${n(px)} ${n(py)}`).join(' L')}`;
   // A short side spark from one of the bends.
-  const [sx, sy] = points[2 + frame];
-  const spark = `M${n(sx)} ${n(sy)} l-9 ${sy > m ? 5 : -5} l-7 ${sy > m ? -3 : 3}`;
+  const [sx, sy] = points[1 + frame];
+  const spark = `M${n(sx)} ${n(sy)} l-6 ${sy > m ? 5 : -5} l-5 ${sy > m ? -3 : 3}`;
   return svg(w, h, `
     <defs>${fade('c', colour, 0, hx)}${fade('w', '#ffffff', 0, hx)}</defs>
     <g fill="none"><path d="${bolt}" stroke="url(#c)" stroke-width="13" opacity=".25"/><path d="${spark}" stroke="url(#c)" stroke-width="3"/>
@@ -361,7 +361,7 @@ function plasma(w: number, h: number, hx: number, colour: string, frame: number)
   const m = h / 2, r = TIERS[4].radius, turn = (TAU * frame) / (3 * 3); // three threads, so a third of a turn is a full cycle
   const strand = (side: number) => `M${n(hx)} ${m} ${Array.from({ length: 13 }, (_, i) => {
     const s = i / 12;
-    return `L${n(hx * (1 - s))} ${n(m + side * 11 * (1 - s) * Math.sin(TAU * (s * 1.5 + frame / 3)))}`;
+    return `L${n(hx * (1 - s))} ${n(m + side * 11 * (1 - s) * Math.sin(TAU * (s + frame / 3)))}`;
   }).join(' ')}`;
   const thread = (k: number) => {
     const a = turn + (TAU * k) / 3;
@@ -378,8 +378,11 @@ function plasma(w: number, h: number, hx: number, colour: string, frame: number)
 
 /** Pictures each tier's shot goes through while it flies. */
 export const SHOT_FRAMES = [1, 1, 1, 3, 3];
-/** Length of the picture and height. The shot itself is the head, `radius` + 4 px from the right end. */
-const SHOT_SIZE = [TIERS[0].shot, [88, 32], [100, 40], [104, 42], [112, 48]] as const;
+/**
+ * Length of the picture and height. The shot itself is the head, `radius` + 4 px from the right end.
+ * On auto-fire shots are speed / cadence apart, only 93 and 88 px in tiers 4 and 5, so those are short enough to leave a gap.
+ */
+const SHOT_SIZE = [TIERS[0].shot, [88, 32], [100, 40], [66, 42], [64, 48]] as const;
 
 /** A shot's look follows from its tier alone. Only looks: what it hits is up to `radius` in the config. */
 function tierShot(tier: number, frame: number): string {
