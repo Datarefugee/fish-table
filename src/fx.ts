@@ -237,7 +237,7 @@ export class Effects {
     this.burst(x, y, 5, 180, 0xffffff);
   }
 
-  /** `colour` is the winning seat's. `mine` is false for other seats, whose wins never shake, flash or throw coins. */
+  /** `colour` is the winning seat's. `mine` is false for other seats, whose wins never shake, flash, throw coins or float over the fish. */
   capture(fish: Fish, win: number, colour: string, mine: boolean): void {
     const { size: [w], color, multiplier } = fish.slot.species;
     const tier = tierOf(multiplier);
@@ -251,9 +251,9 @@ export class Effects {
     if (tier !== 'small') this.pop('ring', fish.x, fish.y, 0.1 * k, 1.1 * k, 0.6, 0xffffff);
     this.burst(fish.x, fish.y, show.sparks, 50 + 300 * k, color);
     this.bubbles.explode(show.bubbles, fish.x, fish.y);
-    this.texts[this.nextText].play(fish.x, fish.y, `+${win}`, Phaser.Math.Clamp(0.7 + 0.35 * w / 160, 0.8, 1.7) * (mine ? 1 : 0.6), colour);
-    this.nextText = (this.nextText + 1) % this.texts.length;
     if (!mine) return;
+    this.texts[this.nextText].play(fish.x, fish.y, `+${win}`, Phaser.Math.Clamp(0.7 + 0.35 * w / 160, 0.8, 1.7), colour);
+    this.nextText = (this.nextText + 1) % this.texts.length;
     // Explode treats 0 as "the usual number".
     if (show.coins(multiplier)) this.coins.explode(show.coins(multiplier), fish.x, fish.y);
     if (show.rain) this.rain.explode(show.rain);

@@ -85,7 +85,7 @@ The look follows from the tier alone, for bots too, in their seat's colour. A sh
 | 200x | Longer flash, rings in six colours, four waves of up to 60 coins, longest and strongest shake | Boom, long fanfare, pouring coins |
 
 - `MOST` in `src/fx.ts` caps what is alive at once at 190 sparks, bubbles and coins, however much is caught.
-- Bots' catches never shake, flash, throw coins or make a sound.
+- Bots' catches never shake, flash, throw coins or make a sound. What they win shows only in the feed, by the seat's name, as a number over the fish would read as the player's win. A bot that takes the kraken gets a banner.
 - With "reduce motion" on in the player's device there is no shake, and the flash is a quarter as strong.
 
 ### Water

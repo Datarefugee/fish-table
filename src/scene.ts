@@ -224,7 +224,7 @@ export class GameScene extends Phaser.Scene {
       const reach = f.species.size[0] / 2 - 40;
       if (f.x < -reach || f.x > WIDTH + reach || f.y < -f.species.size[1] / 4) continue;
       this.announced = `${i}.${f.serial}`;
-      this.banner.show();
+      this.banner.arrive();
       this.audio.arrival();
     }
   }
@@ -245,8 +245,10 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     this.effects.capture(sprite, win, css(seat.colour), mine);
+    const kraken = fish.species.id === 'kraken';
     if (mine) this.audio.capture(fish.species.multiplier);
-    this.feed.add(`${seat.name} caught a ${fish.species.id} +${win.toLocaleString('en-US')}`, seat.colour);
+    else if (kraken) this.banner.caughtBy(seat.name, css(seat.colour));
+    this.feed.add(`${seat.name} caught ${kraken ? 'the Kraken' : `a ${fish.species.id}`} +${win.toLocaleString('en-US')}`, seat.colour);
   }
 
   update(_time: number, delta: number): void {
