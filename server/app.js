@@ -125,7 +125,7 @@ export function createApp(pool, limits = LIMITS) {
       ? await pool.query(
         `UPDATE sessions s SET last_seen = now() FROM players p
          WHERE s.token = $1 AND p.id = s.player_id AND s.last_seen > now() - $2::interval
-         RETURNING p.id, p.username, p.is_admin, s.id AS session_id`,
+         RETURNING p.id, p.username, p.is_admin, p.is_demo, s.id AS session_id`,
         [hashToken(token), RETENTION],
       )
       : { rows: [] };

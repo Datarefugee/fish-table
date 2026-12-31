@@ -156,6 +156,12 @@ test('demo: a marked account with a random name and the usual coins, that nobody
   const p = { token: made.body.token };
   assert.equal((await shoot(p, 5)).body.balance, STARTING_COINS - 5);
   assert.deepEqual([(await post('/api/daily', {}, p)).status, await balance(p)], [200, STARTING_COINS - 5 + DAILY.coins]);
+  // In the report only when asked for by name.
+  const players = async (name) => (await sessionReport(pool, name)).map((r) => r.player);
+  await shoot({ token: signup.body.token }, 5);
+  const everyone = await players();
+  assert.deepEqual([everyone.includes(signup.body.username), everyone.includes(made.body.username)], [true, false]);
+  assert.deepEqual(await players(made.body.username), [made.body.username]);
   assert.equal((await post('/api/login', { username: made.body.username, password: PASSWORD })).status, 401);
   await post('/api/logout', {}, p);
   assert.equal((await call('GET', '/api/me', undefined, p)).status, 401);
@@ -799,11 +805,14 @@ test('leaderboard: admins and test players are on no board', async () => {
   const tester = { username, token: (await post('/api/signup', { username, password: PASSWORD })).body.token };
   tester.id = (await pool.query('SELECT id FROM players WHERE username = $1', [username])).rows[0].id;
   await pool.query('UPDATE players SET is_admin = true WHERE id = $1', [admin.id]);
+  const made = (await post('/api/demo', {})).body;
+  const demo = { ...made, id: (await pool.query('SELECT id FROM players WHERE username = $1', [made.username])).rows[0].id };
   for (const p of [player, admin, tester]) await store(p, now, ['turtle']);
+  await store(demo, now, ['turtle', 'turtle']); // would be first
   const boards = await leaderboards(pool, now);
   for (const { rows } of [boards.daily, boards.weekly]) assert.deepEqual(rows.filter((r) => r.id).map((r) => r.name), [player.username]);
   const off = async (p) => (await call('GET', '/api/leaderboard', undefined, { token: p.token })).body.off;
-  assert.deepEqual([await off(player), await off(admin), await off(tester)], [false, true, true]);
+  assert.deepEqual([await off(player), await off(admin), await off(tester), await off(demo)], [false, true, true, true]);
 });
 
 test('the ledger knows only the kinds of a coins-only game', async () => {

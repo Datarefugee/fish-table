@@ -1,5 +1,5 @@
 // Per-session reconciliation, shown on /admin and by: npm run report [-- username]
-// A session is one log-in. Covers the newest 200, for one player or for everyone.
+// A session is one log-in. Covers the newest 200, for one player, or for everyone but demos.
 import { pathToFileURL } from 'node:url';
 import { applySchema, createPool } from './db.js';
 import { BET_STEPS, CALIBRATION, RTP, VARIANCE } from './rules.js';
@@ -16,7 +16,7 @@ export async function sessionReport(pool, username = null) {
     `SELECT s.session_id, p.username, min(s.created_at) AS started, max(s.created_at) AS last_shot, count(*) AS shots,
             count(*) FILTER (WHERE hit) AS hits, sum(bet)::bigint AS staked, sum(win)::bigint AS won, ${perStep}
      FROM shots s JOIN players p ON p.id = s.player_id
-     WHERE $1::text IS NULL OR lower(p.username) = lower($1)
+     WHERE ($1::text IS NULL AND NOT p.is_demo) OR lower(p.username) = lower($1)
      GROUP BY s.session_id, p.username ORDER BY s.session_id DESC LIMIT 200`,
     [username, ...BET_STEPS],
   );

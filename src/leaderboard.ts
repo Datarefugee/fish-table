@@ -57,7 +57,7 @@ async function load(): Promise<void> {
 function draw(message = ''): void {
   for (const b of dialog.querySelectorAll<HTMLButtonElement>('nav button')) b.setAttribute('aria-pressed', String(b.value === period));
   const board = boards?.[period];
-  mine.textContent = boards?.off ? 'Admin and test accounts are not on the leaderboard.' : board ? standing(board) : message;
+  mine.textContent = boards?.off ? 'Demo, admin and test accounts are not on the leaderboard.' : board ? standing(board) : message;
   list.replaceChildren(...(board?.rows ?? []).map(line));
   how.textContent = board ? `${HOW[period]} Resets in ${left(board.ends_in_ms)}.` : '';
 }

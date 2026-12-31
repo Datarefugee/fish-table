@@ -38,8 +38,8 @@ const LONGEST_FIGHT = 10 * 60 * 1000;
 /** Names starting like this are used to check the live site. */
 const TEST_PLAYERS = 'claude_test';
 
-/** Admins and test players are on no board, so the names of admin accounts stay private. */
-export const offBoards = (player) => player.is_admin || player.username.toLowerCase().startsWith(TEST_PLAYERS);
+/** Admins, demos and test players are on no board. That also keeps the names of admin accounts private. */
+export const offBoards = (player) => player.is_admin || player.is_demo || player.username.toLowerCase().startsWith(TEST_PLAYERS);
 
 const DAY = 24 * 60 * 60 * 1000;
 const SETTLE = 60 * 1000;
@@ -79,15 +79,15 @@ async function playersOn(db, day, now) {
        SELECT *, sum(points) OVER (PARTITION BY player_id ORDER BY id ROWS ${RUN - 1} PRECEDING) AS run FROM points
      )
      SELECT r.player_id AS id, p.username AS name, max(run)::int AS score,
-            sum(points)::int AS points, count(*)::int AS shots, p.is_admin,
+            sum(points)::int AS points, count(*)::int AS shots, p.is_admin, p.is_demo,
             CASE WHEN bool_or(biggest) THEN (SELECT count(*) FROM shots h
               WHERE h.player_id = r.player_id AND h.species = $4 AND h.created_at >= $5 AND h.created_at < $2) ELSE 0 END::int AS "biggestHits",
             ${perStep}
      FROM runs r JOIN players p ON p.id = r.player_id
-     GROUP BY r.player_id, p.username, p.is_admin HAVING max(run) > 0`,
+     GROUP BY r.player_id, p.username, p.is_admin, p.is_demo HAVING max(run) > 0`,
     [new Date(day), new Date(Math.min(now + 1, day + DAY)), JSON.stringify(MULTIPLIERS), BIGGEST, new Date(day - LONGEST_FIGHT)],
   );
-  return rows.filter((r) => !offBoards({ username: r.name, is_admin: r.is_admin })).map(({ id, name, score, points, shots, biggestHits, ...n }) => {
+  return rows.filter((r) => !offBoards({ ...r, username: r.name })).map(({ id, name, score, points, shots, biggestHits, ...n }) => {
     // Points are the multiplier whatever the bet, so every shot weighs the same.
     const variance = VARIANCE.reduce((sum, v, i) => sum + v * Number(n[`n${i}`]), 0) / shots;
     const tested = points - (biggestHits >= BIGGEST_HITS ? MULTIPLIERS[BIGGEST] : 0);
