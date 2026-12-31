@@ -56,7 +56,7 @@ As far as coins go bots are for show: their balances are made up in the browser 
 
 Bots do change the odds, which is why the simulator plays with them (`src/seats/bots.ts` is the same code in both). They fire at the same fish, roll from the same chances and take the fish when they capture it. Wear is counted per seat: a seat rolls only after landing the fish's HP itself, so nobody profits from fish that others wore down. Whoever captures the fish gets the whole prize.
 
-Every extra bot takes more fish the player has already shot at, so each number of bots has its own `norm`, calibrated on the player's seat. That keeps the player's return at 0.95 whatever the table looks like. A roll uses the odds for the number of bots at the moment of the roll, even if the shot was fired before one came or went. The server sends the odds for 0 to 4 bots when a session starts. There is a set for 6 bots too, which only the simulator uses: its return is reported, not enforced. `npm run sim`, and so the build, fails if the game could ever seat more than 4 bots (`sim/bot-cap.ts`). Changing the bots' skill (0.5 to 0.85), or how they aim, fire or pick targets needs `npm run calibrate`. Each bot goes for the nearest fish, the biggest, the best value or a random one, never what the player is hitting.
+Every extra bot takes more fish the player has already shot at, so each number of bots has its own `norm`, calibrated on the player's seat. That keeps the player's return at 0.95 whatever the table looks like. A roll uses the odds for the number of bots at the moment of the roll, even if the shot was fired before one came or went. The server sends the odds for 0 to 4 bots when a session starts. There is a set for 6 bots too, which only the simulator uses: its return is reported, not enforced. `npm run sim`, and so the build, fails if the game could ever seat more than 4 bots (`sim/bot-cap.ts`). Changing the bots' skill (0.5 to 0.85), or how they aim, fire or pick targets needs `npm run calibrate`. Each bot goes for the nearest fish, the biggest, the best value or a random one, never what the player is hitting. Every 4 to 10 minutes of wearing something from the shop, a bot remarks on it (`src/seats/remarks.ts`, which the simulator does not load).
 
 `?room=` labels the table. Nothing is networked yet.
 
@@ -128,7 +128,7 @@ The game logs its real hit rate per bet step to the console every 60 seconds, an
 
 ### Shop
 
-`src/cosmetics.json` lists 11 colours for the cannon, shots and name, with fixed prices in coins. They are looks only: nothing in `src/core.ts` or the odds knows about them. There is no other way to pay, and no gifting, trading or resale.
+`src/cosmetics.json` lists 13 looks for the cannon, shots and name, with fixed prices in coins. The two dearest, `"finish": "holo"`, put the kraken's hologram (`src/holo.ts`) on the cannon and the shots; `colour` is what is shown without WebGL. They are looks only: nothing in `src/core.ts` or the odds knows about them. There is no other way to pay, and no gifting, trading or resale.
 
 - `POST /api/shop/buy` with `{"item", "price"}` and an `Idempotency-Key` debits the price (ledger kind `cosmetic`), adds the item and puts it on, in one transaction. `price` is what the player was shown; if it is not the current one the answer is 409 `price_changed`.
 - `POST /api/shop/wear` with `{"kind", "item"}` puts an owned item on; `item` null takes that kind off.

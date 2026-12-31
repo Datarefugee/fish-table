@@ -397,8 +397,8 @@ function tierShot(tier: number, frame: number): string {
   }
 }
 
-const mount = () => svg(220, 120, `
-  <defs>${vgrad('b', '#3f6488', '#22405f', '#11243a')}${vgrad('g', '#ffe39a', '#d79a35', '#7a4a12')}</defs>
+const mount = (body: [string, string, string] = ['#3f6488', '#22405f', '#11243a']) => svg(220, 120, `
+  <defs>${vgrad('b', ...body)}${vgrad('g', '#ffe39a', '#d79a35', '#7a4a12')}</defs>
   <path d="M12 118 Q18 78 62 68 L74 38 Q110 16 146 38 L158 68 Q202 78 208 118 Z" fill="url(#b)" stroke="#0a1626" stroke-width="3"/>
   <path d="M40 92 Q110 66 180 92" stroke="url(#g)" stroke-width="8" fill="none"/>
   <path d="M78 42 Q110 24 142 42" stroke="#8fb9dd" stroke-width="3" fill="none" opacity=".6"/>
@@ -437,6 +437,15 @@ const crosshair = () =>
 const radial = (size: number, ...stops: [number, number][]) => svg(size, size, `
   <defs><radialGradient id="g">${stops.map(([o, a]) => `<stop offset="${o}" stop-color="#fff" stop-opacity="${a}"/>`).join('')}</radialGradient></defs>
   <circle cx="${size / 2}" cy="${size / 2}" r="${size / 2}" fill="url(#g)"/>`);
+
+/** What the hologram from the shop goes over. The mount is lighter than the usual one, which would vanish in the dark water. */
+export const HOLO_GEAR_ART: [name: string, w: number, h: number, svg: string][] = [
+  ...TIERS.flatMap((t, i): [string, number, number, string][] => [
+    [`barrel${i}`, ...t.barrel, barrel(i)],
+    [`plainShot${i}`, ...t.shot, roundShot(i, true)],
+  ]),
+  ['mount', 220, 120, mount(['#b4cce2', '#6c8dac', '#38546f'])],
+];
 
 /** Single-frame sprites: name, width, height, svg. */
 export const STATIC_ART: [name: string, w: number, h: number, svg: string][] = [

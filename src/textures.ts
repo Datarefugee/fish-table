@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
-import { SPECIES_ART, STATIC_ART } from './art';
-import { HOLO, HOLO_PAD } from './holo';
+import { HOLO_GEAR_ART, SPECIES_ART, STATIC_ART } from './art';
+import { GEAR_CELL, HOLO, HOLO_GEAR, HOLO_PAD } from './holo';
 import { HEIGHT, SPECIES, SWIM_FRAMES, WIDTH } from './config';
 
 export const ATLAS = 'atlas';
@@ -59,7 +59,7 @@ export async function buildAtlas(textures: Phaser.Textures.TextureManager): Prom
       }
     }));
   }
-  await Promise.all([...jobs, buildHolo(textures)]);
+  await Promise.all([...jobs, buildHolo(textures), buildHoloGear(textures)]);
 
   const tex = textures.createCanvas(ATLAS, ATLAS_SIZE, ATLAS_SIZE)!;
   const ctx = tex.getContext();
@@ -94,6 +94,20 @@ async function buildHolo(textures: Phaser.Textures.TextureManager): Promise<void
     const x = (f % across) * cellW, y = Math.floor(f / across) * cellH;
     ctx.drawImage(img, x + HOLO_PAD, y + HOLO_PAD, w, h);
     tex.add(`kraken${f}`, 0, x, y, cellW, cellH);
+  });
+  tex.refresh();
+}
+
+async function buildHoloGear(textures: Phaser.Textures.TextureManager): Promise<void> {
+  const images = await Promise.all(HOLO_GEAR_ART.map(([, , , svg]) => rasterise(svg)));
+  const [cellW, cellH] = GEAR_CELL, across = 4;
+  const tex = textures.createCanvas(HOLO_GEAR, across * cellW, Math.ceil(images.length / across) * cellH)!;
+  const ctx = tex.getContext();
+  ctx.imageSmoothingQuality = 'high';
+  HOLO_GEAR_ART.forEach(([name, w, h], i) => {
+    const x = (i % across) * cellW, y = Math.floor(i / across) * cellH;
+    ctx.drawImage(images[i], x + HOLO_PAD, y + HOLO_PAD, w, h);
+    tex.add(name, 0, x, y, w + 2 * HOLO_PAD, h + 2 * HOLO_PAD);
   });
   tex.refresh();
 }

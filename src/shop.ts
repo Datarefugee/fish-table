@@ -61,7 +61,7 @@ function row(item: Cosmetic): HTMLElement {
   const { owned, worn } = wallet.cosmetics;
   const div = document.createElement('div');
   const swatch = document.createElement('i');
-  swatch.style.background = item.colour;
+  swatch.style.background = item.finish === 'holo' ? 'conic-gradient(#ff7ab8, #ffd98a, #9dffb0, #7fe9ff, #b79bff, #ff7ab8)' : item.colour;
   const label = document.createElement('span');
   label.textContent = item.label;
   const button = document.createElement('button');

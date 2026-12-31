@@ -860,11 +860,14 @@ test('shop: wear, switch and take off, only what is owned', async () => {
   for (const [kind, item] of [['name', 'trail-lagoon'], ['hat', null], ['name', undefined], ['name', 'nope']]) assert.equal((await wearItem(p, kind, item)).status, 400);
 });
 
-test('shop: every item has a fixed price in coins and changes only a colour', () => {
-  assert.deepEqual(Object.fromEntries(['name', 'trail', 'skin'].map((k) => [k, COSMETICS.filter((c) => c.kind === k).length])), { name: 3, trail: 4, skin: 4 });
+test('shop: every item has a fixed price in coins and changes only a look', () => {
+  assert.deepEqual(Object.fromEntries(['name', 'trail', 'skin'].map((k) => [k, COSMETICS.filter((c) => c.kind === k).length])), { name: 3, trail: 5, skin: 5 });
   assert.equal(new Set(COSMETICS.map((c) => c.id)).size, COSMETICS.length);
   for (const c of COSMETICS) {
-    assert.deepEqual(Object.keys(c), ['id', 'kind', 'label', 'price', 'colour']);
-    assert.ok(Number.isInteger(c.price) && c.price >= 500 && c.price <= 10_000 && /^#[0-9a-f]{6}$/.test(c.colour));
+    assert.deepEqual(Object.keys(c), ['id', 'kind', 'label', 'price', 'colour', ...(c.finish ? ['finish'] : [])]);
+    assert.ok(Number.isInteger(c.price) && c.price >= 500 && c.price <= 12_000 && /^#[0-9a-f]{6}$/.test(c.colour));
   }
+  // The holograms cost more than everything else.
+  const [holo, rest] = [true, false].map((h) => COSMETICS.filter((c) => (c.finish === 'holo') === h).map((c) => c.price));
+  assert.ok(holo.length === 2 && Math.min(...holo) > Math.max(...rest));
 });

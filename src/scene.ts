@@ -5,7 +5,7 @@ import { api } from './api';
 import { Cannon, SideCannon } from './cannon';
 import { MIN_SHOT_INTERVAL, WIDTH } from './config';
 import { aimAngle, FishState, Gunner, ShotState, World } from './core';
-import { Wardrobe, wornColour } from './cosmetics';
+import { Wardrobe, wornColour, wornHolo } from './cosmetics';
 import { Fish } from './fish';
 import { Effects, HitsLeft } from './fx';
 import { HitRateMonitor } from './hitrate';
@@ -14,6 +14,7 @@ import { showLeaderboard } from './leaderboard';
 import { Projectile } from './projectile';
 import { BOT_CANNON_SCALE, BotDirector } from './seats/bots';
 import { Feed, SeatPanel } from './seats/panel';
+import { Remarks } from './seats/remarks';
 import { css, mounts, PLAYER_COLOUR, Seat, SEATS } from './seats/seat';
 import { showShop } from './shop';
 import { Sound } from './sound';
@@ -52,12 +53,13 @@ export class GameScene extends Phaser.Scene {
   private crosshair!: Phaser.GameObjects.Image;
   private hitsLeft!: HitsLeft;
   private lastShotAt = -Infinity;
-  /** The looks on screen now, and the colour of the player's shots in them. */
+  /** The looks on screen now, and the trail of the player's shots in them. */
   private wearing?: Wardrobe;
-  private trail: number | null = null;
+  private trail: number | 'holo' | null = null;
   /** The player's seat, picked at random. Bots come and go in the others. */
   private readonly me: Seat;
   private bots!: BotDirector;
+  private readonly remarks = new Remarks((seat, line) => this.feed.add(`${seat.name}: ${line}`, seat.colour));
   private readonly sideCannons = new Map<number, SideCannon>();
   private panel!: SeatPanel;
   private feed!: Feed;
@@ -206,8 +208,10 @@ export class GameScene extends Phaser.Scene {
 
   private dress(look: Wardrobe): void {
     this.wearing = look;
-    this.trail = wornColour(look, 'trail');
-    this.cannon.setSkin(wornColour(look, 'skin'));
+    // Without WebGL there is no hologram, only its colour.
+    const holo = (kind: 'trail' | 'skin') => this.renderer.type === Phaser.WEBGL && wornHolo(look, kind);
+    this.trail = holo('trail') ? 'holo' : wornColour(look, 'trail');
+    this.cannon.setSkin(wornColour(look, 'skin'), holo('skin'));
     const name = wornColour(look, 'name');
     this.me.colour = name ?? PLAYER_COLOUR;
     this.hud.setNameColour(name === null ? null : css(name));
@@ -261,6 +265,7 @@ export class GameScene extends Phaser.Scene {
     if (gunner.update(dt)) this.fire();
     // After the player, who gets first pick of a free shot slot.
     this.bots.update(dt);
+    this.remarks.update(dt, this.wallet.cosmetics, [...this.bots.seated].map((b) => b.seat));
     for (const c of this.sideCannons.values()) c.update(dt);
     this.me.balance = this.wallet.balance;
     this.panel.show(Array.from({ length: SEATS }, (_, id) => (id === this.me.id ? this.me : this.bots.seat(id))), this.online);

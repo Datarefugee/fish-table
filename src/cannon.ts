@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { CANNON_X, CANNON_Y, HEIGHT, TIERS, WIDTH } from './config';
+import { HOLO_GEAR, HOLO_PAD } from './holo';
 import { css, Mount, Seat } from './seats/seat';
 import { BOT_CANNON_SCALE } from './seats/bots';
 import { ATLAS } from './textures';
@@ -12,6 +13,8 @@ export class Cannon {
   private recoil = 0;
   private readonly barrel: Phaser.GameObjects.Image;
   private readonly mount: Phaser.GameObjects.Image;
+  private tier = 0;
+  private holo = false;
 
   constructor(scene: Phaser.Scene) {
     this.barrel = scene.add.image(CANNON_X, CANNON_Y, ATLAS, 'barrel0').setDepth(40);
@@ -21,12 +24,24 @@ export class Cannon {
 
   setTier(tier: number): void {
     const { barrel: [w], pivot } = TIERS[tier];
-    this.barrel.setFrame(`barrel${tier}`).setOrigin(pivot / w, 0.5);
+    this.tier = tier;
+    const pad = this.holo ? HOLO_PAD : 0;
+    this.barrel.setFrame(`barrel${tier}`).setOrigin((pivot + pad) / (w + 2 * pad), 0.5);
   }
 
-  /** Tints the whole cannon; null for its own colours. */
-  setSkin(colour: number | null): void {
-    for (const part of [this.barrel, this.mount]) part.setTint(colour ?? 0xffffff);
+  /** Tints the whole cannon; null for its own colours. Or gives it the kraken's hologram. */
+  setSkin(colour: number | null, holo: boolean): void {
+    this.holo = holo;
+    const texture = holo ? HOLO_GEAR : ATLAS;
+    this.barrel.setTexture(texture, `barrel${this.tier}`);
+    this.mount.setTexture(texture, 'mount');
+    this.mount.setOrigin(0.5, holo ? 1 - HOLO_PAD / this.mount.height : 1);
+    this.setTier(this.tier);
+    for (const part of [this.barrel, this.mount]) {
+      part.setTint(holo ? 0xffffff : colour ?? 0xffffff);
+      if (holo) part.setPipeline('HoloGear');
+      else part.resetPipeline();
+    }
   }
 
   /** Snaps to the shot's angle and kicks back. */
