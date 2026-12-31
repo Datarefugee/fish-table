@@ -6,7 +6,7 @@ const RATE = 24_000;
 const CHORDS = [[38, 57, 62, 66, 76], [35, 54, 59, 62, 69], [43, 55, 59, 66, 74], [42, 57, 62, 66, 69], [40, 55, 59, 62, 71], [45, 57, 62, 64, 71]];
 const CHORD = LOOP / CHORDS.length;
 /** Seconds into the loop, MIDI note. */
-const BELLS = [[3, 81], [5.5, 78], [10.5, 74], [13, 81], [18.5, 83], [20, 78], [25, 76], [27.5, 81], [30.5, 74], [35, 78], [37.5, 71], [42, 76], [44.5, 74]];
+const BELLS = [[3, 69], [5.5, 66], [10.5, 62], [13, 69], [18.5, 71], [20, 66], [25, 64], [27.5, 69], [30.5, 62], [35, 66], [37.5, 59], [42, 64], [44.5, 62]];
 
 export const hertz = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
 
@@ -32,11 +32,10 @@ export async function renderMusic(): Promise<AudioBuffer> {
   echo.buffer = noise(ctx, 4, (t) => Math.exp(-1.6 * t), 7);
   echo.connect(out);
 
-  const note = (at: number, midi: number, type: OscillatorType, level: number, attack: number, hold: number, fade: number, cents = 0) => {
+  const note = (at: number, midi: number, type: OscillatorType, level: number, attack: number, hold: number, fade: number) => {
     const osc = ctx.createOscillator();
     osc.type = type;
     osc.frequency.value = hertz(midi);
-    osc.detune.value = cents;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0, at);
     gain.gain.linearRampToValueAtTime(level, at + attack);
@@ -50,17 +49,17 @@ export async function renderMusic(): Promise<AudioBuffer> {
 
   const soft = ctx.createBiquadFilter();
   soft.type = 'lowpass';
-  soft.frequency.value = 900;
+  soft.frequency.value = 700;
   soft.connect(out);
   soft.connect(echo);
   for (const round of [0, LOOP]) {
     CHORDS.forEach(([bass, ...rest], i) => {
       const at = round + i * CHORD;
       note(at, bass, 'sine', 0.16, 3, 3, 5).connect(soft);
-      for (const midi of rest) for (const cents of [-5, 5]) note(at, midi, 'triangle', 0.035, 3.5, 2.5, 5.5, cents).connect(soft);
+      for (const midi of rest) note(at, midi, 'triangle', 0.045, 3.5, 2.5, 5.5).connect(soft);
     });
     for (const [t, midi] of BELLS) {
-      const bell = note(round + t, midi, 'sine', 0.035, 0.02, 0, 2.4);
+      const bell = note(round + t, midi, 'sine', 0.06, 0.03, 0, 2.8);
       bell.connect(out);
       bell.connect(echo);
     }
@@ -74,11 +73,11 @@ export async function renderMusic(): Promise<AudioBuffer> {
   deep.type = 'lowpass';
   deep.frequency.value = 420;
   const swell = ctx.createGain();
-  swell.gain.value = 0.05;
+  swell.gain.value = 0.03;
   const slow = ctx.createOscillator();
   slow.frequency.value = 3 / LOOP;
   const depth = ctx.createGain();
-  depth.gain.value = 0.03;
+  depth.gain.value = 0.015;
   slow.connect(depth).connect(swell.gain);
   water.connect(deep).connect(swell).connect(out);
   water.start();

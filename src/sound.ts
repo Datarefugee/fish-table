@@ -4,7 +4,7 @@ import { hertz, renderMusic } from './music';
 /** Which sounds the player wants. Kept in the browser between visits. */
 const SAVED = 'fish-cannon.sound';
 export type Channel = 'effects' | 'music';
-const LEVEL: Record<Channel, number> = { effects: 0.5, music: 0.22 };
+const LEVEL: Record<Channel, number> = { effects: 0.42, music: 0.2 };
 const FADE = 0.15; // seconds, for switching a channel
 const MUSIC_FADE = 4;
 const RETURN_TIME = 250; // ms, twice
@@ -12,7 +12,9 @@ const RETURN_TIME = 250; // ms, twice
 /** A catch within this many ms of the last one builds the streak. */
 export const STREAK_TIME = 2000;
 /** One step up this scale per catch in a streak, then it stays on the last. MIDI notes, D major pentatonic. */
-export const STREAK_NOTES = [74, 76, 78, 81, 83, 86, 88, 90, 93, 95, 98];
+export const STREAK_NOTES = [62, 64, 66, 69, 71, 74, 76, 78, 81, 83, 86];
+/** Small catches closer together than this, in ms, share one sound. */
+const SMALL_GAP = 250;
 
 type Voice = (type: OscillatorType, start: number, level: number, length: number, from: number, to?: number, attack?: number) => void;
 
@@ -31,11 +33,11 @@ const voices = (ctx: BaseAudioContext, out: AudioNode): Voice => (type, start, l
   osc.stop(start + length);
 };
 
-/** One coin landing: a note and the ring of metal, partials that are not in tune with it. */
+/** One coin landing: a soft bell. Only partials in tune with the note, as it is heard all the time. */
 function clink(voice: Voice, at: number, note: number, level = 1): void {
-  voice('sine', at, 0.3 * level, 0.42, note);
-  voice('sine', at, 0.13 * level, 0.2, note * 2.76);
-  voice('triangle', at, 0.05 * level, 0.09, note * 5.4);
+  voice('sine', at, 0.26 * level, 0.5, note, undefined, 0.006);
+  voice('sine', at, 0.06 * level, 0.22, note * 2, undefined, 0.006);
+  voice('sine', at, 0.02 * level, 0.1, note * 3, undefined, 0.006);
 }
 
 /** Coins pouring out, quieter towards the end. In a fixed order, high and low mixed. */
@@ -95,19 +97,17 @@ export function playCapture(ctx: BaseAudioContext, out: AudioNode, at: number, s
     return;
   }
   if (tier === 'large') {
-    // A deep boom, a rush upwards, then the streak's note on top of pouring coins.
+    // A deep boom, then the streak's note on top of pouring coins.
     voice('sine', at, 0.9, 0.7, 150, 42);
-    voice('triangle', at, 0.25, 0.4, 147, 880);
     clink(voice, at + 0.2, note);
     shower(voice, at + 0.28, 10, 0.9);
     return;
   }
-  // A water-drop pop, deeper for bigger fish, then a coin or up to three.
+  // A soft knock, deeper for bigger fish, then a coin or up to three. No sliding pitch: over and over, that is a laser.
   const size = Math.log2(multiplier / 3); // 0 for a minnow, 2.7 for a turtle
-  const low = 260 / 2 ** (size / 4);
-  voice('sine', at, tier === 'small' ? 0.5 : 0.7, 0.11 + size * 0.03, low, low * 3.2);
+  voice('sine', at, tier === 'small' ? 0.3 : 0.45, 0.1 + size * 0.03, 196 / 2 ** (size / 4), undefined, 0.006);
   const coins = tier === 'small' ? 1 : multiplier >= 20 ? 3 : 2;
-  for (let i = 0; i < coins; i++) clink(voice, at + 0.06 + i * 0.075, note);
+  for (let i = 0; i < coins; i++) clink(voice, at + 0.05 + i * 0.09, note, tier === 'small' ? 1 - 0.05 * Math.min(step, 10) : 1);
 }
 
 function load(): Record<Channel, boolean> {
@@ -126,6 +126,7 @@ export class Sound {
   private readonly gains = {} as Record<Channel, GainNode>;
   private streak = 0;
   private lastCapture = -Infinity;
+  private lastSmall = -Infinity;
   /** The context whose music has been started, and the music itself, which outlives a context. */
   private playing?: AudioContext;
   private loop?: Promise<AudioBuffer>;
@@ -217,6 +218,10 @@ export class Sound {
     const now = performance.now();
     this.streak = now - this.lastCapture <= STREAK_TIME ? this.streak + 1 : 0;
     this.lastCapture = now;
+    if (tierOf(multiplier) === 'small') {
+      if (now - this.lastSmall < SMALL_GAP) return;
+      this.lastSmall = now;
+    }
     const { ctx } = this;
     if (ctx?.state === 'running' && this.on.effects) playCapture(ctx, this.gains.effects, ctx.currentTime, this.streak, multiplier);
   }
